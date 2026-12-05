@@ -116,7 +116,8 @@ local store = { ["profiel/modSettings/FS25_0_Earthworks.xml"] = {
     ["earthworks.layout"] = "2", ["earthworks.slot1"] = "view3d", ["earthworks.slot2"] = "onzin", ["earthworks.greenAbove"] = "0.034", ["earthworks.greenBelow"] = "-5",
     ["earthworks.view3dYaw"] = "400", ["earthworks.view3dTilt"] = "5", ["earthworks.view3dZoom"] = "x", ["earthworks.planZoom"] = "9",
     ["earthworks.beepVolume"] = "5", ["earthworks.guidePoint"] = "onzin", ["earthworks.beep"] = "true", ["earthworks.overcut"] = "ja",
-    ["earthworks.language"] = "fr", ["earthworks.pin"] = "12a4", ["earthworks.brightness"] = "9" } }
+    ["earthworks.language"] = "fr", ["earthworks.pin"] = "12a4", ["earthworks.brightness"] = "9",
+    ["earthworks.outsideCorner"] = "midden", ["earthworks.outsideSize"] = "large" } }
 function getUserProfileAppPath() return "profiel/" end
 function createFolder() end
 local realExists = fileExists
@@ -203,10 +204,11 @@ local ok, err = xpcall(function()
         string.format("piepjes / meetpunt verkeerd geladen: %s %s %s %s", S.volume, S.point, tostring(S.beep), tostring(S.overcut)))
     assert(S.lang == "en", "een onbekende taal valt niet terug op Engels: " .. tostring(S.lang))
     assert(S.pin == "0000" and S.brightness == 1.5, string.format("pincode / helderheid verkeerd geladen: %s %s", S.pin, S.brightness))
+    assert(S.corner == "br" and S.size == "large", string.format("hoek / grootte van buitenaf verkeerd geladen: %s %s", S.corner, S.size))
     local function defaults()
         EarthworksScreen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
             zooms = { plan = 1, profile = 1, section = 1, view3d = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en",
-            pin = "0000", brightness = 1 }
+            pin = "0000", brightness = 1, corner = "br", size = "medium" }
     end
     defaults()
     -- elke tekst met woorden die buiten het Nederlands onvertaald op het scherm komt (aan het eind nagekeken)
@@ -640,6 +642,11 @@ local ok, err = xpcall(function()
     for _ = 1, 9 do click("set", "brightness", -1) end
     assert(math.abs(Scr.settings.brightness - 0.3) < 1e-9, "helderheid niet begrensd: " .. Scr.settings.brightness)
     for _ = 1, 4 do click("set", "brightness", 1) end
+    click("set", "corner", -1)
+    assert(Scr.settings.corner == "off", "de hoek bladert niet rond: " .. Scr.settings.corner)
+    click("set", "corner", -1)
+    click("set", "size", 1)
+    assert(Scr.settings.corner == "bl" and Scr.settings.size == "large", "hoek / grootte instellen")
     draws = {}
     listen("draw")
     save("draws_menu_scherm.txt")
@@ -847,7 +854,8 @@ local ok, err = xpcall(function()
         and saved["earthworks.greenBelow"] == "0.00" and saved["earthworks.view3dYaw"] == string.format("%.1f", yaw)
         and saved["earthworks.view3dZoom"] == "0.90" and saved["earthworks.sectionZoom"] == "0.50" and saved["earthworks.beep"] == "true" and saved["earthworks.beepVolume"] == "0.8"
         and saved["earthworks.guidePoint"] == "two" and saved["earthworks.overcut"] == "false" and saved["earthworks.lineGuidance"] == "true"
-        and saved["earthworks.language"] == "de" and saved["earthworks.pin"] == "2468" and saved["earthworks.brightness"] == "0.7", "niet goed bewaard")
+        and saved["earthworks.language"] == "de" and saved["earthworks.pin"] == "2468" and saved["earthworks.brightness"] == "0.7"
+        and saved["earthworks.outsideCorner"] == "bl" and saved["earthworks.outsideSize"] == "large", "niet goed bewaard")
     defaults()
     Scr.loadSettings()
     assert(Scr.settings.layout == 1 and Scr.settings.slots[1] == "view3d" and Scr.settings.above == 0.03 and Scr.settings.below == 0
@@ -873,11 +881,21 @@ local ok, err = xpcall(function()
     assert(#draws > 50, "zonder EarthAssist wordt er niets meer getekend")
     log("zonder EarthAssist: %d overlays, geen fout", #draws)
 
-    -- 10. van buitenaf en met een menu open: niets tekenen
+    -- 10. van buitenaf: het werkscherm in een hoek (standaard rechtsonder, 28 % breed); uit = niets
     draws = {}
     vehicle.spec_enterable.activeCamera.isInside = false
     Earthworks.onDraw(vehicle)
-    assert(#draws == 0, "getekend vanuit de buitencamera")
+    assert(#draws > 50, "van buitenaf geen scherm in de hoek")
+    for _, d in ipairs(draws) do
+        assert(d.x > 0.69 and d.x + d.w < 0.99 and d.y > 0.24 and d.y + d.h < 0.54,
+            string.format("van buitenaf buiten de hoek getekend: %.3f %.3f %.3f %.3f", d.x, d.y, d.w, d.h))
+    end
+    save("draws_buiten.txt")
+    Scr.settings.corner = "off"
+    draws = {}
+    Earthworks.onDraw(vehicle)
+    assert(#draws == 0, "van buitenaf getekend terwijl de hoek uit staat")
+    defaults()
     Earthworks.onStopMotor(vehicle)
     assert(spec.on == false and screenNode.visible == false and spec.loggedIn == false, "motor uit: scherm uit en uitgelogd")
     log("EarthAssist %d keer om de bak gevraagd", scans)

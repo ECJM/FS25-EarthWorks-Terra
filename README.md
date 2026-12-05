@@ -68,6 +68,7 @@ Het schermvlak wordt bij het eerste tekenen bepaald; de uitkomst staat in `log.t
 ## Het scherm
 
 - **Inloggen**: na het starten van de motor vraagt het scherm eerst een pincode van 4 cijfers (standaard `0000`). Intoetsen gaat in het menu (<kbd>Ctrl</kbd> + <kbd>T</kbd>) op het cijferblok; tot dan doen het scherm, de offset-toetsen, de piepjes en de kaart niets. Motor uit = weer uitgelogd.
+- **Van buitenaf** (third person): het werkscherm staat als venster in een hoek van je beeld, standaard rechtsonder. Hoek (of uit) en grootte kies je in het menu onder het schermpje. Het menu zelf toont het scherm groot, dan is het venster weg.
 - **Regel bovenaan**: de naam van het ontwerp en de offset.
 - **Lichtbalk** (links): rood boven het midden als de snijkant te hoog zit, blauw eronder als hij te laag zit; elk blokje is 5 cm en hoe verder naar buiten, hoe donkerder. In het midden wijzen twee pijlen naar elkaar toe: allebei groen op hoogte (standaard tot 2 cm erboven en 2 cm eronder, in te stellen in het menu).
 - **Vakken**: standaard drie (rechts groot, links twee kleine), in het menu ook één of twee. Elk vak toont een aanzicht naar keuze:
@@ -90,7 +91,7 @@ Met <kbd>Ctrl</kbd> + <kbd>T</kbd> gaat het werkscherm groot open. Je bedient he
 - **De pijlen naast de offset** (0.00 M): het ontwerp 5 cm omhoog of omlaag, net als <kbd>Ctrl</kbd> + <kbd>Page Up</kbd> / <kbd>Page Down</kbd>.
 - **De pijlen midden in de lichtbalk**: **Groen op hoogte**, tot hoeveel cm boven (**Boven**) en onder (**Onder**) het doel de lichtbalk en de streep onderaan groen zijn, van 0 tot 50 cm. Erboven rood, eronder blauw.
 - **Het schermpje rechtsboven**: de **indeling** (1, 2 of 3 vakken) en per vak het **aanzicht** (bovenaanzicht, zijaanzicht, dwarsprofiel of 3D). Klik op de pijlen of draai het muiswiel boven de regel.
-- **Het schermpje** (boven, links van het belletje): de **helderheid** van het scherm (30 tot 150 %), voor alle kranen.
+- **Het schermpje** (boven, links van het belletje): de **helderheid** van het scherm (30 tot 150 %), en voor **van buitenaf** de **hoek** van het venster (rechtsonder, rechtsboven, linksboven, linksonder of uit) en de **grootte** (klein, middel, groot). Geldt voor alle kranen.
 - **Het belletje** (boven): **Piepjes** aan of uit (standaard uit) en het **volume**. Elke toestand heeft een eigen geluid: te hoog = snelle hoge piepjes, op hoogte = een doorlopende rustige toon, te laag = trage lage piepjes, te diep = een snel tweetonig alarm. Ver van het doel is het stil. Bij het instellen van het volume hoor je de toon van op hoogte.
 - **Het poppetje** (boven): de **taal** van het scherm: English (standaard), Nederlands of Deutsch. Alle teksten wisselen mee, ook CUT / FILL onderaan (in het Nederlands AFGRAVEN / OPHOGEN) en de naam van een ontwerp dat je hier maakt. Namen van ontwerpen en bakken blijven zoals ze zijn. Daaronder **Pincode wijzigen** (toets op het cijferblok 4 nieuwe cijfers in en klik OK; wissen op een lege invoer gaat terug zonder te wijzigen, de code geldt voor alle kranen) en **Uitloggen** (meteen weer het inlogscherm).
 - **Het raster** (boven, rechts van het poppetje): de **kaart** tonen of niet, hoeveel m² erop staat, en **wissen** (twee keer klikken).

@@ -76,7 +76,14 @@ Screen.VIEW_INFO = {
 -- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
     zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
-    beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1 }
+    beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1,
+    corner = "br", size = "medium" }
+-- Van buitenaf (third person): het werkscherm als venster in een hoek van het beeld; breedte = deel van het beeld
+Screen.CORNERS = { "br", "tr", "tl", "bl", "off" }
+Screen.CORNER_NAMES = { br = "RECHTSONDER", tr = "RECHTSBOVEN", tl = "LINKSBOVEN", bl = "LINKSONDER", off = "UIT" }
+Screen.SIZES = { "small", "medium", "large" }
+Screen.SIZE_NAMES = { small = "KLEIN", medium = "MIDDEL", large = "GROOT" }
+Screen.SIZE_WIDTH = { small = 0.2, medium = 0.28, large = 0.38 }
 Screen.POINTS = { "left", "center", "right", "two" }
 Screen.POINT_NAMES = { left = "LINKS", center = "MIDDEN", right = "RECHTS", two = "2 PUNTEN" }
 -- De talen van het scherm. De teksten in de code zijn Nederlands; g.text zoekt ze hier op in de gekozen taal (een
@@ -124,7 +131,11 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "OPEN HET MENU OM IN TE LOGGEN", "OPEN THE MENU TO LOG IN", "ZUM ANMELDEN DAS MENÜ ÖFFNEN" },
     { "STANDAARD PINCODE", "DEFAULT PIN", "STANDARD-PIN" }, { "SCHERM", "SCREEN", "BILDSCHIRM" },
     { "HELDERHEID", "BRIGHTNESS", "HELLIGKEIT" }, { "PINCODE WIJZIGEN", "CHANGE PIN", "PIN ÄNDERN" },
-    { "UITLOGGEN", "LOG OUT", "ABMELDEN" },
+    { "UITLOGGEN", "LOG OUT", "ABMELDEN" }, { "VAN BUITEN (THIRD PERSON)", "FROM OUTSIDE (THIRD PERSON)", "VON AUSSEN (THIRD PERSON)" },
+    { "HOEK", "CORNER", "ECKE" }, { "GROOTTE", "SIZE", "GRÖSSE" },
+    { "RECHTSONDER", "BOTTOM RIGHT", "UNTEN RECHTS" }, { "RECHTSBOVEN", "TOP RIGHT", "OBEN RECHTS" },
+    { "LINKSBOVEN", "TOP LEFT", "OBEN LINKS" }, { "LINKSONDER", "BOTTOM LEFT", "UNTEN LINKS" },
+    { "KLEIN", "SMALL", "KLEIN" }, { "MIDDEL", "MEDIUM", "MITTEL" }, { "GROOT", "LARGE", "GROSS" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -328,6 +339,12 @@ function Screen.loadSettings()
             S.pin = pin
         end
         S.brightness = number(xml:getString("earthworks.brightness"), S.brightness, 0.3, 1.5)
+        if Screen.CORNER_NAMES[xml:getString("earthworks.outsideCorner")] ~= nil then
+            S.corner = xml:getString("earthworks.outsideCorner")
+        end
+        if Screen.SIZE_NAMES[xml:getString("earthworks.outsideSize")] ~= nil then
+            S.size = xml:getString("earthworks.outsideSize")
+        end
         for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
             local v = xml:getString("earthworks." .. name)
             if v == "true" or v == "false" then
@@ -366,6 +383,8 @@ function Screen.saveSettings()
             xml:setString("earthworks.language", S.lang)
             xml:setString("earthworks.pin", S.pin)
             xml:setString("earthworks.brightness", string.format("%.1f", S.brightness))
+            xml:setString("earthworks.outsideCorner", S.corner)
+            xml:setString("earthworks.outsideSize", S.size)
             for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
                 xml:setString("earthworks." .. name, tostring(S[key] == true))
             end
@@ -1106,6 +1125,27 @@ end
 -- TEKENEN
 -- =====================================================================================================================
 -- Tekent het werkscherm van dit voertuig over het schermvlak, als de speler het vanuit de cabine ziet
+-- Van buitenaf: het werkscherm plat in een hoek van het beeld (niet als het menu open is, dat toont het al groot).
+-- shortcut: de afstand tot de rand is geschat om de HUD van het spel (klok, snelheidsmeter) vrij te laten; kies anders
+-- een andere hoek in het menu.
+function Screen.drawOutside(s)
+    local S = Screen.settings
+    if S.corner == "off" or Screen.menu ~= nil or Screen.getPixel() == nil then
+        return
+    end
+    local W, H = g_screenWidth, g_screenHeight
+    local w = W * Screen.SIZE_WIDTH[S.size]
+    local h = w * Screen.REF_H / Screen.REF_W
+    local left, top = S.corner == "tl" or S.corner == "bl", S.corner == "tl" or S.corner == "tr"
+    local x = left and H * 0.03 or W - w - H * 0.03
+    local y = top and H * 0.88 - h or H * 0.25 -- y telt van onder
+    local cv = Screen.createCanvas(nil, S.brightness, { x = x, y = y, w = w, h = h })
+    local g = Screen.createPen(cv)
+    g.rect(0, 0, Screen.REF_W, Screen.REF_H, C.black)
+    Screen.paint(g, s)
+    cv.finish()
+end
+
 function Screen.draw(vehicle)
     local spec = vehicle.spec_earthworks
     local cfg = spec.screen
@@ -1121,7 +1161,8 @@ function Screen.draw(vehicle)
     end
     local camera = vehicle.spec_enterable ~= nil and vehicle.spec_enterable.activeCamera or nil
     if camera ~= nil and camera.isInside == false then
-        return -- van buitenaf zou de laag over het beeld liggen; dan het 3D-scherm
+        Screen.drawOutside(s) -- op het glas zou de laag over de kraan heen liggen; daarom een venster in een hoek
+        return
     end
     if not cfg.frameDone then
         Screen.computeFrame(vehicle)
@@ -2094,6 +2135,10 @@ function Screen.menuApply(id, dir)
         S.point = cycle(Screen.POINTS, S.point, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "lang" then
         S.lang = cycle(Screen.LANGUAGES, S.lang, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "corner" then
+        S.corner = cycle(Screen.CORNERS, S.corner, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "size" then
+        S.size = cycle(Screen.SIZES, S.size, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "volume" then
         S.volume = math.clamp(math.floor(S.volume * 10 + 0.5) / 10 + dir * 0.1, 0.1, 1)
         Screen.playBeep("on") -- meteen horen hoe hard
@@ -2196,9 +2241,11 @@ function Screen.drawMenuControls(g, m, s)
         g.rect(x, y, w, h, C.panel)
     end
     -- een regel met een naam en ◀ waarde ▶ (kind "set": een instelling)
-    local function setting(x, y, label, key, text)
-        g.text(label, x + 8, y + 14.5, 6.5, C.white, true, 0, 60)
-        stepper(x + 72, y, 112, "set", key, text)
+    -- lw = waar de pijlen beginnen (standaard 72): kleiner voor een korte naam met een lange waarde
+    local function setting(x, y, label, key, text, lw)
+        lw = lw or 72
+        g.text(label, x + 8, y + 14.5, 6.5, C.white, true, 0, lw - 12)
+        stepper(x + lw, y, 184 - lw, "set", key, text)
     end
     local function onOff(key)
         return S[key] and "AAN" or "UIT"
@@ -2273,9 +2320,12 @@ function Screen.drawMenuControls(g, m, s)
         g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
     elseif m.popup == "screen" then
         local x, y = 290, 40
-        window(x, y, 192, 50)
+        window(x, y, 192, 117)
         g.text("SCHERM", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "HELDERHEID", "brightness", string.format("%d %%", math.floor(S.brightness * 100 + 0.5)))
+        g.text("VAN BUITEN (THIRD PERSON)", x + 8, y + 59, 6, C.label, true, 0, 176)
+        setting(x, y + 65, "HOEK", "corner", Screen.CORNER_NAMES[S.corner], 56)
+        setting(x, y + 91, "GROOTTE", "size", Screen.SIZE_NAMES[S.size], 56)
     elseif m.popup == "lang" then
         local x, y = 336, 40
         window(x, y, 192, 86)
