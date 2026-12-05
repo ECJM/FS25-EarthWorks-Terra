@@ -73,10 +73,10 @@ Screen.VIEW_INFO = {
 -- in beeld (x de standaard, kleiner = dichterbij), in het menu met het muiswiel.
 -- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
 -- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
--- langs de lijn A-B.
+-- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
     zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
-    beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en" }
+    beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1 }
 Screen.POINTS = { "left", "center", "right", "two" }
 Screen.POINT_NAMES = { left = "LINKS", center = "MIDDEN", right = "RECHTS", two = "2 PUNTEN" }
 -- De talen van het scherm. De teksten in de code zijn Nederlands; g.text zoekt ze hier op in de gekozen taal (een
@@ -118,6 +118,12 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "HELLING", "SLOPE", "GEFÄLLE" }, { "LIJN A-B", "LINE A-B", "LINIE A-B" },
     { "ONTWERP IN EARTHASSIST", "DESIGN IN EARTHASSIST", "ENTWURF IN EARTHASSIST" }, { "VLAK HIER", "FLAT HERE", "EBENE HIER" },
     { "HELLING A-B", "SLOPE A-B", "GEFÄLLE A-B" }, { "TAAL", "LANGUAGE", "SPRACHE" },
+    { "INLOGGEN", "LOG IN", "ANMELDEN" }, { "NIEUWE PINCODE", "NEW PIN", "NEUE PIN" },
+    { "VOER JE PINCODE IN", "ENTER YOUR PIN", "PIN EINGEBEN" }, { "VERKEERDE PINCODE", "WRONG PIN", "FALSCHE PIN" },
+    { "VOER 4 CIJFERS IN", "ENTER 4 DIGITS", "4 ZIFFERN EINGEBEN" }, { "PINCODE GEWIJZIGD", "PIN CHANGED", "PIN GEÄNDERT" },
+    { "OPEN HET MENU OM IN TE LOGGEN", "OPEN THE MENU TO LOG IN", "ZUM ANMELDEN DAS MENÜ ÖFFNEN" },
+    { "STANDAARD PINCODE", "DEFAULT PIN", "STANDARD-PIN" }, { "SCHERM", "SCREEN", "BILDSCHIRM" },
+    { "HELDERHEID", "BRIGHTNESS", "HELLIGKEIT" }, { "PINCODE WIJZIGEN", "CHANGE PIN", "PIN ÄNDERN" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -316,6 +322,11 @@ function Screen.loadSettings()
         if Screen.LANGUAGE_NAMES[xml:getString("earthworks.language")] ~= nil then
             S.lang = xml:getString("earthworks.language")
         end
+        local pin = xml:getString("earthworks.pin")
+        if pin ~= nil and string.find(pin, "^%d%d%d%d$") then
+            S.pin = pin
+        end
+        S.brightness = number(xml:getString("earthworks.brightness"), S.brightness, 0.3, 1.5)
         for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
             local v = xml:getString("earthworks." .. name)
             if v == "true" or v == "false" then
@@ -352,6 +363,8 @@ function Screen.saveSettings()
             xml:setString("earthworks.beepVolume", string.format("%.1f", S.volume))
             xml:setString("earthworks.guidePoint", S.point)
             xml:setString("earthworks.language", S.lang)
+            xml:setString("earthworks.pin", S.pin)
+            xml:setString("earthworks.brightness", string.format("%.1f", S.brightness))
             for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
                 xml:setString("earthworks." .. name, tostring(S[key] == true))
             end
@@ -1099,7 +1112,9 @@ function Screen.draw(vehicle)
         return
     end
     local s = Screen.getState(vehicle)
-    Screen.listen(s)
+    if s.keypad ~= "login" then -- uitgelogd: geen piepjes en geen kaart
+        Screen.listen(s)
+    end
     if not cfg.enabled or project == nil or renderOverlay == nil or setOverlayRotation == nil then
         return
     end
@@ -1113,7 +1128,7 @@ function Screen.draw(vehicle)
     if cfg.frame == nil or not exists(cfg.frame.node) or Screen.getPixel() == nil then
         return
     end
-    local cv = Screen.createCanvas(cfg.frame, cfg.brightness)
+    local cv = Screen.createCanvas(cfg.frame, Screen.settings.brightness)
     if cv == nil then
         return
     end
@@ -1372,6 +1387,10 @@ end
 
 -- Het werkscherm in pixels van het voorbeeldscherm: op het glas en in het menu precies hetzelfde
 function Screen.paint(g, s)
+    if s.keypad then
+        Screen.drawLogin(g, s)
+        return
+    end
     Screen.drawFrame(g, s)
     Screen.drawLightbar(g, s)
     for i, v in ipairs(Screen.LAYOUTS[Screen.settings.layout]) do
@@ -1399,6 +1418,8 @@ end
 function Screen.getState(vehicle)
     local spec = vehicle.spec_earthworks
     local s = { m = Earthworks.measure(vehicle), offset = spec.offset, feet = g_i18n ~= nil and g_i18n.useMiles == true, tip = 0, machine = spec.machine }
+    -- het cijferblok in plaats van het werkscherm: niet ingelogd, of in het menu een nieuwe pincode kiezen
+    s.keypad = spec.loggedIn ~= true and "login" or (Screen.menu ~= nil and Screen.menu.newPin and "new") or nil
     local mx, _, mz = getWorldTranslation(vehicle.rootNode)
     local fx, _, fz = localDirectionToWorld(vehicle.rootNode, 0, 0, 1)
     local flen = math.sqrt(fx * fx + fz * fz)
@@ -1443,11 +1464,73 @@ function Screen.getState(vehicle)
     return s
 end
 
--- De vaste delen: rand, titelbalk, de regel met het ontwerp en de offset, en de knoppen rechts (alleen beeld)
-function Screen.drawFrame(g, s)
+-- Het cijferblok van het inlogscherm: 1-9, dan wissen, 0 en OK
+function Screen.keypadKeys()
+    local keys = {}
+    for i, key in ipairs({ "1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0", "ok" }) do
+        keys[i] = { key = key, x = 204 + (i - 1) % 3 * 56, y = 146 + math.floor((i - 1) / 3) * 36, w = 50, h = 30 }
+    end
+    return keys
+end
+
+-- Het inlogscherm (of een nieuwe pincode kiezen): de titelbalk, vier vakjes voor de cijfers en het cijferblok. Intoetsen
+-- gaat met de muis in het menu; op het glas staat daarom een aanwijzing.
+function Screen.drawLogin(g, s)
+    Screen.drawTitle(g)
+    local m = Screen.menu
+    local digits = m ~= nil and m.digits or ""
+    g.text(s.keypad == "new" and "NIEUWE PINCODE" or "INLOGGEN", 285.5, 86, 9, C.white, true, 0.5)
+    g.text("VOER JE PINCODE IN", 285.5, 100, 5.5, C.label, false, 0.5)
+    for i = 1, 4 do
+        local x = 285.5 + (i - 2.5) * 24
+        g.rect(x - 9, 108, 18, 26, C.dark)
+        if i <= #digits then
+            g.box(x, 121, 8, 8, C.white, 0, DISC)
+        end
+    end
+    for _, k in ipairs(Screen.keypadKeys()) do
+        g.rect(k.x, k.y, k.w, k.h, k.key == "ok" and C.green or C.button)
+        if k.key == "back" then -- een pijl naar links (de letters hebben geen ←)
+            g.box(k.x + k.w * 0.5, k.y + k.h * 0.5, 10, 9, C.white, -math.pi * 0.5, TRIANGLE)
+        else
+            g.text(k.key == "ok" and "OK" or k.key, k.x + k.w * 0.5, k.y + 19.5, 8, C.white, true, 0.5)
+        end
+    end
+    if m ~= nil and m.message ~= nil then
+        g.text(m.message, 285.5, 304, 6, C.yellow, true, 0.5)
+    end
+    if m == nil then
+        g.text("OPEN HET MENU OM IN TE LOGGEN", 285.5, 322, 6, C.label, false, 0.5)
+    elseif s.keypad == "login" and Screen.settings.pin == "0000" then
+        g.text(Screen.tr("STANDAARD PINCODE") .. ": 0000", 285.5, 322, 5, C.label, false, 0.5)
+    end
+end
+
+-- Een toets van het cijferblok: inloggen, of (m.newPin) de nieuwe pincode instellen. Leeg wissen = terug.
+function Screen.pressKey(m, key)
+    m.digits = m.digits or ""
+    if key == "back" then
+        if m.digits == "" and m.newPin then
+            m.newPin, m.popup = nil, "screen"
+        end
+        m.digits = string.sub(m.digits, 1, -2)
+    elseif key ~= "ok" then
+        m.digits, m.message = string.sub(m.digits .. key, 1, 4), nil
+    elseif #m.digits < 4 then
+        m.message = "VOER 4 CIJFERS IN"
+    elseif m.newPin then
+        Screen.settings.pin, m.digits, m.newPin, m.popup, m.message = m.digits, "", nil, "screen", "PINCODE GEWIJZIGD"
+    elseif m.digits == Screen.settings.pin then
+        m.vehicle.spec_earthworks.loggedIn, m.digits, m.message = true, "", nil
+    else
+        m.digits, m.message = "", "VERKEERDE PINCODE"
+    end
+end
+
+-- De titelbalk: geel tot de rand van het glas, met de tijd, het merkteken en vier pictogrammen (scherm, bel, taal, kaart)
+function Screen.drawTitle(g)
     g.rect(0, 16, 571, 31, C.yellow) -- tot de rand van het glas: geen zwart opzij
     g.rect(0, 47, 571, 318, C.panel)
-    g.rect(0, 47, 518, 31, C.strip)
 
     -- statusbalk: de tijd in het spel
     local env = g_currentMission ~= nil and g_currentMission.environment or nil
@@ -1468,6 +1551,12 @@ function Screen.drawFrame(g, s)
     for i = 0, 8 do
         g.rect(543 + (i % 3) * 4.5, 26 + math.floor(i / 3) * 4.5, 3, 3, C.dark)
     end
+end
+
+-- De vaste delen: titelbalk, de regel met het ontwerp en de offset, en de knoppen rechts (alleen beeld)
+function Screen.drawFrame(g, s)
+    Screen.drawTitle(g)
+    g.rect(0, 47, 518, 31, C.strip)
 
     -- de regel onder de titelbalk: de naam van het ontwerp, de offset en de lagen
     local shown = s.m ~= nil and s.m.shown or nil
@@ -1965,6 +2054,9 @@ Screen.ACTIONS = {
         local c = s.m.edge.center
         return Earthworks.makeDesign(c[1] - s.dx * 5, c[2], c[3] - s.dz * 5, s.dx, s.dz, 10, 0, Screen.tr("Vlak hier")) or "VLAK HIER GEMAAKT"
     end,
+    newPin = function(_, m) -- het cijferblok voor de nieuwe code; leeg wissen gaat terug
+        m.newPin, m.digits, m.popup = true, "", nil
+    end,
     slopeAB = function()
         local dist, dh = Earthworks.pointInfo()
         if dist == nil or dist < 1 then
@@ -1998,6 +2090,10 @@ function Screen.menuApply(id, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "volume" then
         S.volume = math.clamp(math.floor(S.volume * 10 + 0.5) / 10 + dir * 0.1, 0.1, 1)
         Screen.playBeep("on") -- meteen horen hoe hard
+    elseif id.kind == "set" and dir ~= nil and id.a == "brightness" then
+        S.brightness = math.clamp(math.floor(S.brightness * 10 + 0.5) / 10 + dir * 0.1, 0.3, 1.5)
+    elseif id.kind == "key" and dir == nil then
+        Screen.pressKey(m, id.a)
     elseif id.kind == "do" and dir == nil then
         m.message = Screen.ACTIONS[id.a](m.state, m)
     elseif id.kind == "tol" and dir ~= nil then
@@ -2025,13 +2121,13 @@ function Screen.drawMenu()
     Screen.createCanvas(nil, 1, { x = 0, y = 0, w = W, h = H }).draw({ 0, 0, 0, 0.6 }, 0, 0, W, H, 0) -- het spel gedimd
     local k = math.min(W * 0.92 / Screen.REF_W, H * 0.86 / Screen.REF_H) -- beeldpixels per pixel van het voorbeeldscherm
     m.x, m.y, m.k = (W - Screen.REF_W * k) * 0.5, (H - Screen.REF_H * k) * 0.5, k
-    local cv = Screen.createCanvas(nil, 1, { x = m.x, y = m.y, w = Screen.REF_W * k, h = Screen.REF_H * k })
+    local cv = Screen.createCanvas(nil, Screen.settings.brightness, { x = m.x, y = m.y, w = Screen.REF_W * k, h = Screen.REF_H * k })
     local g = Screen.createPen(cv)
     g.rect(0, 0, Screen.REF_W, Screen.REF_H, C.black)
     local s = Screen.getState(veh)
     Screen.paint(g, s)
     m.state, m.hits = s, {}
-    for i, r in ipairs(Screen.LAYOUTS[Screen.settings.layout]) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
+    for i, r in ipairs(s.keypad == nil and Screen.LAYOUTS[Screen.settings.layout] or {}) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
         m.hits[#m.hits + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = menuId("orbit", i) }
     end
     Screen.drawMenuControls(g, m, s)
@@ -2068,11 +2164,19 @@ function Screen.drawMenuControls(g, m, s)
             g.rect(r[1], r[2], r[3], r[4], { 1, 1, 1, 0.15 })
         end
     end
+    if s.keypad then -- alleen het cijferblok
+        for _, k in ipairs(Screen.keypadKeys()) do
+            spot({ k.x, k.y, k.w, k.h }, menuId("key", k.key))
+        end
+        m.popupFrom = #m.hits + 1
+        return
+    end
     spot(spots.name, menuId("open", "name"))
     spot(spots.up, menuId("offset", nil, 1))
     spot(spots.down, menuId("offset", nil, -1))
     spot({ L.x - 3, L.mid - 9, L.w + 6, 18 }, menuId("open", "tol"))
     spot({ 522, 54, 38, 34 }, menuId("open", "layout"))
+    spot({ 460, 22, 26, 18 }, menuId("open", "screen"))  -- het schermpje: helderheid en pincode
     spot({ 490, 22, 20, 18 }, menuId("open", "sound"))   -- de bel: piepjes
     spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: de taal
     spot({ 538, 22, 22, 18 }, menuId("open", "map"))     -- het raster: de kaart
@@ -2160,6 +2264,13 @@ function Screen.drawMenuControls(g, m, s)
         setting(x, y + 19, "PIEPJES", "beep", onOff("beep"))
         setting(x, y + 45, "VOLUME", "volume", string.format("%d %%", math.floor(S.volume * 100 + 0.5)))
         g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
+    elseif m.popup == "screen" then
+        local x, y = 290, 40
+        window(x, y, 192, 86)
+        g.text("SCHERM", x + 8, y + 13, 6, C.label, true)
+        setting(x, y + 19, "HELDERHEID", "brightness", string.format("%d %%", math.floor(S.brightness * 100 + 0.5)))
+        action(x + 8, y + 47, 176, "newPin", "PINCODE WIJZIGEN")
+        message(x + 8, y + 80)
     elseif m.popup == "lang" then
         local x, y = 336, 40
         window(x, y, 192, 50)

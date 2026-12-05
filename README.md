@@ -45,7 +45,7 @@ Met alles erbij:
 ```xml
 <earthworks machine="wheeledExcavator" offScreenNode="0>0|2|1|0|3|0" mainScreenNode="0>0|2|1|0|3|1">
   <screen topLeftNode="0>0|2|1|0|3|2" topRightNode="0>0|2|1|0|3|3" bottomLeftNode="0>0|2|1|0|3|4"
-          brightness="1" debug="false" />
+          debug="false" />
 </earthworks>
 ```
 
@@ -60,7 +60,6 @@ Met alles erbij:
 | `screen#size` | Zonder hoek-nodes: de precieze maat in meter, `breedte hoogte`. |
 | `screen#offset` | Het beeld verschuiven in meter: `rechts omhoog`, met een derde getal ook naar de bestuurder toe. |
 | `screen#roll` | Het beeld draaien in graden (+ = tegen de klok in). |
-| `screen#brightness` | Helderheid (standaard 1). |
 | `screen#overlay` | `false` zet het getekende scherm uit; dan blijft alleen de 3D-vorm over. |
 | `screen#debug` | `true` tekent een paarse rand om het schermvlak, om het af te stellen. |
 
@@ -68,6 +67,7 @@ Het schermvlak wordt bij het eerste tekenen bepaald; de uitkomst staat in `log.t
 
 ## Het scherm
 
+- **Inloggen**: na het starten van de motor vraagt het scherm eerst een pincode van 4 cijfers (standaard `0000`). Intoetsen gaat in het menu (<kbd>Ctrl</kbd> + <kbd>T</kbd>) op het cijferblok; tot dan doen het scherm, de offset-toetsen, de piepjes en de kaart niets. Motor uit = weer uitgelogd.
 - **Regel bovenaan**: de naam van het ontwerp en de offset.
 - **Lichtbalk** (links): rood boven het midden als de snijkant te hoog zit, blauw eronder als hij te laag zit; elk blokje is 5 cm en hoe verder naar buiten, hoe donkerder. In het midden wijzen twee pijlen naar elkaar toe: allebei groen op hoogte (standaard tot 2 cm erboven en 2 cm eronder, in te stellen in het menu).
 - **Vakken**: standaard drie (rechts groot, links twee kleine), in het menu ook één of twee. Elk vak toont een aanzicht naar keuze:
@@ -90,6 +90,7 @@ Met <kbd>Ctrl</kbd> + <kbd>T</kbd> gaat het werkscherm groot open. Je bedient he
 - **De pijlen naast de offset** (0.00 M): het ontwerp 5 cm omhoog of omlaag, net als <kbd>Ctrl</kbd> + <kbd>Page Up</kbd> / <kbd>Page Down</kbd>.
 - **De pijlen midden in de lichtbalk**: **Groen op hoogte**, tot hoeveel cm boven (**Boven**) en onder (**Onder**) het doel de lichtbalk en de streep onderaan groen zijn, van 0 tot 50 cm. Erboven rood, eronder blauw.
 - **Het schermpje rechtsboven**: de **indeling** (1, 2 of 3 vakken) en per vak het **aanzicht** (bovenaanzicht, zijaanzicht, dwarsprofiel of 3D). Klik op de pijlen of draai het muiswiel boven de regel.
+- **Het schermpje** (boven, links van het belletje): de **helderheid** van het scherm (30 tot 150 %) en **Pincode wijzigen**: toets op het cijferblok 4 nieuwe cijfers in en klik OK (wissen op een lege invoer gaat terug zonder te wijzigen). Geldt voor alle kranen.
 - **Het belletje** (boven): **Piepjes** aan of uit (standaard uit) en het **volume**. Elke toestand heeft een eigen geluid: te hoog = snelle hoge piepjes, op hoogte = een doorlopende rustige toon, te laag = trage lage piepjes, te diep = een snel tweetonig alarm. Ver van het doel is het stil. Bij het instellen van het volume hoor je de toon van op hoogte.
 - **Het poppetje** (boven): de **taal** van het scherm: English (standaard), Nederlands of Deutsch. Alle teksten wisselen mee, ook CUT / FILL onderaan (in het Nederlands AFGRAVEN / OPHOGEN) en de naam van een ontwerp dat je hier maakt. Namen van ontwerpen en bakken blijven zoals ze zijn.
 - **Het raster** (boven, rechts van het poppetje): de **kaart** tonen of niet, hoeveel m² erop staat, en **wissen** (twee keer klikken).

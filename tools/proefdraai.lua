@@ -116,7 +116,7 @@ local store = { ["profiel/modSettings/FS25_0_Earthworks.xml"] = {
     ["earthworks.layout"] = "2", ["earthworks.slot1"] = "view3d", ["earthworks.slot2"] = "onzin", ["earthworks.greenAbove"] = "0.034", ["earthworks.greenBelow"] = "-5",
     ["earthworks.view3dYaw"] = "400", ["earthworks.view3dTilt"] = "5", ["earthworks.view3dZoom"] = "x", ["earthworks.planZoom"] = "9",
     ["earthworks.beepVolume"] = "5", ["earthworks.guidePoint"] = "onzin", ["earthworks.beep"] = "true", ["earthworks.overcut"] = "ja",
-    ["earthworks.language"] = "fr" } }
+    ["earthworks.language"] = "fr", ["earthworks.pin"] = "12a4", ["earthworks.brightness"] = "9" } }
 function getUserProfileAppPath() return "profiel/" end
 function createFolder() end
 local realExists = fileExists
@@ -202,9 +202,11 @@ local ok, err = xpcall(function()
     assert(S.volume == 1 and S.point == "center" and S.beep == true and S.overcut == true and S.map == true and S.line == false,
         string.format("piepjes / meetpunt verkeerd geladen: %s %s %s %s", S.volume, S.point, tostring(S.beep), tostring(S.overcut)))
     assert(S.lang == "en", "een onbekende taal valt niet terug op Engels: " .. tostring(S.lang))
+    assert(S.pin == "0000" and S.brightness == 1.5, string.format("pincode / helderheid verkeerd geladen: %s %s", S.pin, S.brightness))
     local function defaults()
         EarthworksScreen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
-            zooms = { plan = 1, profile = 1, section = 1, view3d = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en" }
+            zooms = { plan = 1, profile = 1, section = 1, view3d = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en",
+            pin = "0000", brightness = 1 }
     end
     defaults()
     -- elke tekst met woorden die buiten het Nederlands onvertaald op het scherm komt (aan het eind nagekeken)
@@ -240,6 +242,15 @@ local ok, err = xpcall(function()
     motor = true
     Earthworks.onStartMotor(vehicle)
     assert(spec.on and screenNode.visible == true)
+
+    -- na het starten: het inlogscherm; de offset-toetsen doen niets tot je ingelogd bent
+    Earthworks.actionEventOffset(vehicle, "x", 1, 1)
+    assert(spec.loggedIn ~= true and spec.offset == 0, "de offset werkt zonder in te loggen")
+    draws = {}
+    Earthworks.onDraw(vehicle)
+    assert(#draws > 20 and #draws < 150, "het inlogscherm tekent niet (of het werkscherm erachter): " .. #draws)
+    save("draws_inlog.txt")
+    spec.loggedIn = true -- het inloggen zelf gaat via het menu (8h)
 
     -- offset: hele stappen, begrensd
     Earthworks.actionEventOffset(vehicle, "x", 1, 1)
@@ -592,10 +603,60 @@ local ok, err = xpcall(function()
         local cx, cy = at(kind, a, dir)
         listen("mouseEvent", cx, cy, true, false, button or Input.MOUSE_BUTTON_LEFT)
     end
-    -- het schermpje rechtsboven: indeling en aanzichten
-    click("open", "layout")
-    assert(Scr.menu.popup == nil, "klik telt meteen na het openen")
+    -- uitgelogd: het menu toont alleen het cijferblok; fout, te kort en goed intoetsen
+    vehicle.spec_earthworks.loggedIn = false
+    listen("draw")
+    assert(#Scr.menu.hits == 12, "uitgelogd staat er meer dan het cijferblok: " .. #Scr.menu.hits)
+    click("key", "1")
+    assert((Scr.menu.digits or "") == "", "klik telt meteen na het openen")
     clock = clock + 1
+    local function typePin(pin)
+        for i = 1, #pin do click("key", string.sub(pin, i, i)) end
+        click("key", "ok")
+    end
+    typePin("1234")
+    assert(Scr.menu.message == "VERKEERDE PINCODE" and Scr.menu.digits == "" and vehicle.spec_earthworks.loggedIn == false, "een foute pincode")
+    click("key", "5")
+    click("key", "back")
+    typePin("00")
+    assert(Scr.menu.message == "VOER 4 CIJFERS IN", "een te korte pincode")
+    click("key", "0") -- een vijfde cijfer valt weg
+    click("key", "0")
+    click("key", "0")
+    assert(Scr.menu.digits == "0000", "meer dan 4 cijfers: " .. Scr.menu.digits)
+    click("key", "back")
+    draws = {}
+    listen("draw")
+    save("draws_menu_inlog.txt")
+    click("key", "0")
+    click("key", "ok")
+    assert(vehicle.spec_earthworks.loggedIn == true and Scr.menu.message == nil, "inloggen met 0000 werkt niet")
+    listen("draw")
+    assert(#Scr.menu.hits > 12, "na het inloggen geen werkscherm in het menu")
+    -- het schermpje in de titelbalk: helderheid (30-150 %) en een nieuwe pincode
+    click("open", "screen")
+    assert(Scr.menu.popup == "screen", "het schermpje opent het venster niet")
+    listen("draw")
+    for _ = 1, 9 do click("set", "brightness", -1) end
+    assert(math.abs(Scr.settings.brightness - 0.3) < 1e-9, "helderheid niet begrensd: " .. Scr.settings.brightness)
+    for _ = 1, 4 do click("set", "brightness", 1) end
+    click("do", "newPin")
+    assert(Scr.menu.newPin and Scr.menu.popup == nil, "pincode wijzigen opent het cijferblok niet")
+    listen("draw")
+    assert(Scr.menu.state.keypad == "new", "geen cijferblok voor de nieuwe pincode")
+    click("key", "back") -- leeg wissen: terug zonder te wijzigen
+    assert(not Scr.menu.newPin and Scr.menu.popup == "screen" and Scr.settings.pin == "0000", "terug uit pincode wijzigen")
+    listen("draw")
+    click("do", "newPin")
+    listen("draw")
+    typePin("2468")
+    assert(Scr.settings.pin == "2468" and Scr.menu.popup == "screen" and Scr.menu.message == "PINCODE GEWIJZIGD", "de nieuwe pincode")
+    draws = {}
+    listen("draw")
+    save("draws_menu_scherm.txt")
+    click("open", "screen")
+    -- het schermpje rechtsboven: indeling en aanzichten
+    listen("draw")
     click("open", "layout")
     assert(Scr.menu.popup == "layout", "het schermpje rechtsboven opent de indeling niet")
     draws = {}
@@ -774,11 +835,11 @@ local ok, err = xpcall(function()
         and saved["earthworks.greenBelow"] == "0.00" and saved["earthworks.view3dYaw"] == string.format("%.1f", yaw)
         and saved["earthworks.view3dZoom"] == "0.90" and saved["earthworks.sectionZoom"] == "0.50" and saved["earthworks.beep"] == "true" and saved["earthworks.beepVolume"] == "0.8"
         and saved["earthworks.guidePoint"] == "two" and saved["earthworks.overcut"] == "false" and saved["earthworks.lineGuidance"] == "true"
-        and saved["earthworks.language"] == "de", "niet goed bewaard")
+        and saved["earthworks.language"] == "de" and saved["earthworks.pin"] == "2468" and saved["earthworks.brightness"] == "0.7", "niet goed bewaard")
     defaults()
     Scr.loadSettings()
     assert(Scr.settings.layout == 1 and Scr.settings.slots[1] == "view3d" and Scr.settings.above == 0.03 and Scr.settings.below == 0
-        and Scr.settings.lang == "de", "bewaarde keuzes komen niet terug")
+        and Scr.settings.lang == "de" and Scr.settings.pin == "2468" and math.abs(Scr.settings.brightness - 0.7) < 1e-9, "bewaarde keuzes komen niet terug")
     -- de menutoets sluit ook, en een voertuig dat weg is sluit het menu
     Earthworks.actionEventMenu(vehicle)
     clock = clock + 1
@@ -806,7 +867,7 @@ local ok, err = xpcall(function()
     Earthworks.onDraw(vehicle)
     assert(#draws == 0, "getekend vanuit de buitencamera")
     Earthworks.onStopMotor(vehicle)
-    assert(spec.on == false and screenNode.visible == false)
+    assert(spec.on == false and screenNode.visible == false and spec.loggedIn == false, "motor uit: scherm uit en uitgelogd")
     log("EarthAssist %d keer om de bak gevraagd", scans)
 
     -- 11. talen: alles wat in het Engels of Duits op het scherm kwam is vertaald, behalve namen
@@ -814,7 +875,7 @@ local ok, err = xpcall(function()
     for str in pairs(untranslated) do names[#names + 1] = str end
     table.sort(names)
     log("onvertaald (namen): %s", table.concat(names, " | "))
-    local allowed = { ["Trimble Earthworks"] = true, ENGLISH = true, NEDERLANDS = true, DEUTSCH = true, -- en de namen hier
+    local allowed = { ["Trimble Earthworks"] = true, ENGLISH = true, NEDERLANDS = true, DEUTSCH = true, OK = true, -- en de namen hier
         AFWERKBAK = true, BUCKET02 = true, LAADBAK = true, Bouwput = true, ["WBB Alignment"] = true }
     for _, str in ipairs(names) do
         assert(allowed[str], "niet vertaald: " .. str)

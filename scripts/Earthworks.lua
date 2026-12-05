@@ -43,7 +43,6 @@ Earthworks.XML_PATHS = {
     { ".screen#topLeftNode",    "NODE_INDEX", "Lege node op de hoek linksboven van het beeld" },
     { ".screen#topRightNode",   "NODE_INDEX", "Lege node op de hoek rechtsboven van het beeld" },
     { ".screen#bottomLeftNode", "NODE_INDEX", "Lege node op de hoek linksonder van het beeld" },
-    { ".screen#brightness",     "FLOAT",      "Helderheid van het scherm", 1 },
     { ".screen#debug",          "BOOL",       "Rand van het schermvlak tonen", false },
 }
 
@@ -133,15 +132,18 @@ function Earthworks:onLoad(savegame)
         offset = numbers(".screen#offset", { 2, 3 }, "twee of drie getallen in meter (rechts omhoog, en naar de bestuurder)"),
         roll = value(".screen#roll", 0), alignNode = node(".screen#alignNode"),
         corners = { node(".screen#topLeftNode"), node(".screen#topRightNode"), node(".screen#bottomLeftNode") },
-        brightness = value(".screen#brightness", 1),
     }
     Earthworks.setScreenOn(self, false)
 end
 
--- Het scherm staat aan zolang de motor draait. Van buitenaf zie je de 3D-schermen van het voertuig zelf.
+-- Het scherm staat aan zolang de motor draait. Van buitenaf zie je de 3D-schermen van het voertuig zelf. Uit = weer
+-- uitgelogd: na het starten vraagt het scherm eerst de pincode.
 function Earthworks.setScreenOn(self, on)
     local spec = self.spec_earthworks
     spec.on = on
+    if not on then
+        spec.loggedIn = false
+    end
     setVis(spec.offScreenNode, not on)
     setVis(spec.mainScreenNode, on)
 end
@@ -185,6 +187,9 @@ end
 
 function Earthworks.actionEventOffset(self, actionName, inputValue, direction)
     local spec = self.spec_earthworks
+    if not spec.loggedIn then
+        return -- eerst inloggen
+    end
     local steps = math.floor(spec.offset / Earthworks.OFFSET_STEP + 0.5) + (direction or 0) -- hele stappen: geen afrondingsrest
     spec.offset = math.clamp(steps * Earthworks.OFFSET_STEP, -Earthworks.OFFSET_MAX, Earthworks.OFFSET_MAX)
 end
