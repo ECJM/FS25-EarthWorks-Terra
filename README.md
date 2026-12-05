@@ -1,0 +1,127 @@
+# Earthworks voor Farming Simulator 25
+
+Het werkscherm van Trimble Earthworks op het scherm in de cabine van een graafmachine: bovenaanzicht, zijaanzicht en dwarsprofiel met het ontwerp, een lichtbalk, en hoeveel de snijkant links, in het midden en rechts boven (CUT) of onder (FILL) het ontwerp zit.
+
+![Het werkscherm](docs/scherm-voorbeeld.png)
+
+Earthworks is een *specialization*, net als LoadAssist: op zichzelf doet de mod niets. Een voertuigmod voegt hem toe met één regel in zijn `modDesc.xml` en een `<earthworks>` tag in de xml van het voertuig.
+
+## Wat je nodig hebt
+
+- **EarthAssist** (`FS25_0_EarthAssist`). Earthworks meet zelf niets in:
+  - de **snijkant** komt uit EarthAssist. Een bak die EarthAssist herkent (zijn eigen regel, de punten van DigAssist of de bak van het spel) werkt meteen. In de bak hoeft niets bij.
+  - de **ontwerpen** zijn de ontwerpen van EarthAssist. Het scherm rekent met het ontwerp onder het midden van de snijkant; liggen er meer, dan het diepste, net als bij het graven.
+  - de **letters** zijn de letters van het menu van EarthAssist.
+- Een voertuig met een schermvlak in de cabine.
+
+Zet de map `FS25_0_Earthworks` in `Documenten\My Games\FarmingSimulator2025\mods`. De map moet precies zo heten.
+
+## Toevoegen aan een voertuig
+
+**1. In de `modDesc.xml` van het voertuig**
+
+```xml
+<vehicleTypes>
+  <type name="mijnKraan" parent="...">
+    <specialization name="FS25_0_Earthworks.earthworks" />
+  </type>
+</vehicleTypes>
+
+<dependencies>
+  <dependency>FS25_0_Earthworks</dependency>
+</dependencies>
+```
+
+**2. In de xml van het voertuig**
+
+Het kleinste werkende voorbeeld:
+
+```xml
+<earthworks mainScreenNode="0>0|2|1|0|3|1" />
+```
+
+Met alles erbij:
+
+```xml
+<earthworks machine="wheeledExcavator" offScreenNode="0>0|2|1|0|3|0" mainScreenNode="0>0|2|1|0|3|1">
+  <screen topLeftNode="0>0|2|1|0|3|2" topRightNode="0>0|2|1|0|3|3" bottomLeftNode="0>0|2|1|0|3|4"
+          brightness="1" debug="false" />
+</earthworks>
+```
+
+| Attribuut | Wat het doet |
+|---|---|
+| `mainScreenNode` | Het schermvlak (een vorm). Hier wordt het werkscherm overheen getekend zolang de motor draait. Van buitenaf zie je deze vorm zelf, dus zet er een afbeelding van het scherm op. Verplicht. |
+| `machine` | Welke machine het scherm tekent: `excavator` (rupskraan, standaard), `wheeledExcavator` (kraan op banden) of `wheelLoader` (wiellader, met de knik naar de bak toe). Een bulldozer kan niet: EarthAssist meet alleen een bak, geen blad. |
+| `offScreenNode` | De vorm van het scherm dat uit staat. Zichtbaar zolang de motor uit is. |
+| `screen#topLeftNode`, `topRightNode`, `bottomLeftNode` | Drie lege nodes op de hoeken van het beeld. De betrouwbaarste manier: midden, stand en maat komen precies hieruit. |
+| `screen#alignNode` | Zonder hoek-nodes: een node met Y omhoog langs het scherm en Z loodrecht erop, naar de bestuurder. Zonder `alignNode` gelden de assen van `mainScreenNode` zelf. |
+| `screen#aspect` | Zonder hoek-nodes: breedte / hoogte van het scherm (standaard 571 / 365 = 1,564). |
+| `screen#size` | Zonder hoek-nodes: de precieze maat in meter, `breedte hoogte`. |
+| `screen#offset` | Het beeld verschuiven in meter: `rechts omhoog`, met een derde getal ook naar de bestuurder toe. |
+| `screen#roll` | Het beeld draaien in graden (+ = tegen de klok in). |
+| `screen#brightness` | Helderheid (standaard 1). |
+| `screen#overlay` | `false` zet het getekende scherm uit; dan blijft alleen de 3D-vorm over. |
+| `screen#debug` | `true` tekent een paarse rand om het schermvlak, om het af te stellen. |
+
+Het schermvlak wordt bij het eerste tekenen bepaald; de uitkomst staat in `log.txt` (zoek op `Earthworks: scherm`). Staat het beeld scheef of gespiegeld, zet dan hoek-nodes. Het beeld vult altijd het hele glas. Heeft het glas een andere verhouding dan 571 : 365, dan rekt het beeld mee; zet de hoek-nodes op 571 : 365 (bijvoorbeeld 0,193 × 0,124 m) voor een beeld zonder uitrekken.
+
+## Het scherm
+
+- **Regel bovenaan**: de naam van het ontwerp en de offset.
+- **Lichtbalk** (links): rood boven het midden als de snijkant te hoog zit, blauw eronder als hij te laag zit; elk blokje is 5 cm en hoe verder naar buiten, hoe donkerder. In het midden wijzen twee pijlen naar elkaar toe: allebei groen op hoogte (standaard tot 2 cm erboven en 2 cm eronder, in te stellen in het menu).
+- **Vakken**: standaard drie (rechts groot, links twee kleine), in het menu ook één of twee. Elk vak toont een aanzicht naar keuze:
+  - **Bovenaanzicht**: de giek wijst omhoog. Het ontwerp waar je in staat is groen, de andere zijn donker. De stippelcirkel heeft een straal van 9 m, of meer als de bak verder komt (een long reach): dan reiken alle aanzichten ook verder, zodat de bak in beeld blijft. Dat gaat alleen omhoog en staat na het laden weer op 9 m.
+  - **Zijaanzicht**: de machine van opzij langs de giek, met het terrein en het doel. De knik van de arm is geschat, de punt klopt. De arm houdt de langste lengte die hij gehaald heeft: haal je de bak naar je toe, dan knikt hij in plaats van te krimpen (na het laden begint dat opnieuw).
+  - **Dwarsprofiel**: de bak van achteren gezien. Donker = het terrein, groen = het doel, paars = de snijkant.
+  - **3D**: standaard van achter en boven de machine langs de giek: het terrein als raster, de ontwerpen, de cirkel, de machine en de bak met de snijkant. In het menu draai je de camera zelf (zie hieronder); die hoek draait mee met de giek.
+
+  In het boven-, zij- en 3D-aanzicht staat dezelfde dichte kraan, geel met schaduw: rupsen, bovenwagen met contragewicht, cabine met donkere ramen (links), giek, steel en bak. De lengtes van giek en steel zijn geschat; de bak staat altijd precies op de snijkant.
+- **Balk onderaan**: CUT (snijkant boven het doel) of FILL (eronder) links, midden en rechts, en de naam van de bak zoals in de winkel, zonder merk en maat (een lange naam wordt kleiner). Boven de streep wijst een rode driehoek omlaag bij CUT, eronder een blauwe omhoog bij FILL; de andere is donkergrijs. Op hoogte is de streep groen. Buiten een ontwerp staat er `-.--`. Het gekozen meetpunt (zie het menu) staat geel en vet. Staat de lijn aan, dan staat rechts in de regel bovenaan `LIJN 0.50 R` (of `L`): hoe ver de bak rechts of links van de lijn A-B zit.
+- **TE DIEP**: zakt een punt van de snijkant dieper dan de grens voor groen onder het doel, dan knippert de rand van het scherm rood met `TE DIEP` erin (uit te zetten in het menu).
+- **De kaart**: in het bovenaanzicht kleurt elk stuk grond (50 × 50 cm) waar de bak de grond geraakt heeft: rood te hoog, groen goed, blauw te laag, vergeleken met het ontwerp onder de bak nu. De kaart wordt opgenomen terwijl je werkt (alleen waar de bak de grond raakt, niet in de lucht) en bewaard bij het opslaan in `earthworks.xml` in de map van de savegame.
+- **Punten A en B** staan als schijfjes met een lijn ertussen in het boven- en 3D-aanzicht.
+
+## Het menu
+
+Met <kbd>Ctrl</kbd> + <kbd>T</kbd> gaat het werkscherm groot open. Je bedient het met de muis op het scherm zelf, zoals op de echte tablet:
+
+- **De naam van het ontwerp** (linksboven): een lijst met **Automatisch (onder de bak)** en alle gebieden van EarthAssist. Automatisch rekent het scherm met het ontwerp onder de snijkant, zoals altijd. Kies je een gebied, dan rekent het scherm (lichtbalk, CUT/FILL, naam) alleen met dat gebied, ook als de bak erbuiten is (dan `-.--`), en wordt het ook in EarthAssist het gekozen ontwerp. Deze keuze geldt tot je een andere savegame laadt; daarna staat hij weer op Automatisch.
+- **De pijlen naast de offset** (0.00 M): het ontwerp 5 cm omhoog of omlaag, net als <kbd>Ctrl</kbd> + <kbd>Page Up</kbd> / <kbd>Page Down</kbd>.
+- **De pijlen midden in de lichtbalk**: **Groen op hoogte**, tot hoeveel cm boven (**Boven**) en onder (**Onder**) het doel de lichtbalk en de streep onderaan groen zijn, van 0 tot 50 cm. Erboven rood, eronder blauw.
+- **Het schermpje rechtsboven**: de **indeling** (1, 2 of 3 vakken) en per vak het **aanzicht** (bovenaanzicht, zijaanzicht, dwarsprofiel of 3D). Klik op de pijlen of draai het muiswiel boven de regel.
+- **Het belletje** (boven): **Piepjes** aan of uit (standaard uit) en het **volume**. Elke toestand heeft een eigen geluid: te hoog = snelle hoge piepjes, op hoogte = een doorlopende rustige toon, te laag = trage lage piepjes, te diep = een snel tweetonig alarm. Ver van het doel is het stil. Bij het instellen van het volume hoor je de toon van op hoogte.
+- **Het poppetje** (boven): de **taal** van het scherm: English (standaard), Nederlands of Deutsch. Alle teksten wisselen mee, ook CUT / FILL onderaan (in het Nederlands AFGRAVEN / OPHOGEN) en de naam van een ontwerp dat je hier maakt. Namen van ontwerpen en bakken blijven zoals ze zijn.
+- **Het raster** (boven, rechts van het poppetje): de **kaart** tonen of niet, hoeveel m² erop staat, en **wissen** (twee keer klikken).
+- **De bakknop** (rechts): het **meetpunt** waar lichtbalk en piepjes op letten (links, midden, rechts of 2 punten: de laagste van links en rechts) en **Te diep** aan of uit.
+- **Het ronde knopje** (rechtsonder): **A hier** en **B hier** zetten een punt op de snijkant, met de afstand, het hoogteverschil en de helling ertussen, en **wissen**. **Lijn A-B** zet de lijngeleiding aan. Onder **Ontwerp in EarthAssist** maakt **Vlak hier** een vlak van 10 × 6 m op de hoogte van de snijkant, langs de giek met de bak in het midden, en **Helling A-B** een vlak van A naar B met die helling. Ze komen in EarthAssist als gewone ontwerpen (alleen de host); de punten zelf verdwijnen na het laden.
+- **Elk vak**: het muiswiel zoomt in en uit (tot 2x dichterbij of verder weg). Elk aanzicht onthoudt zijn eigen zoom. Het boven- en zijaanzicht zoomen rond de bak, zodat die op zijn plek blijft.
+- **Een 3D-vak**: sleep daarnaast met de linker muisknop. Links-rechts draait de camera rond de kraan, op-neer kijkt hij van hoger of lager.
+
+Wat je kunt aanklikken licht op onder de muis. Een klik naast een open venster sluit het. Alles geldt meteen, ook op het scherm in de cabine. Sluiten met <kbd>Esc</kbd>, weer <kbd>Ctrl</kbd> + <kbd>T</kbd> of een klik naast het scherm; dan worden de keuzes (behalve het gebied en de offset) bewaard in `Documenten\My Games\FarmingSimulator2025\modSettings\FS25_0_Earthworks.xml`, voor alle savegames.
+
+Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
+
+## Toetsen
+
+| Functie | Toets |
+|---|---|
+| Offset +5 cm (het doel ligt hoger dan het ontwerp) | <kbd>Ctrl</kbd> + <kbd>Page Up</kbd> |
+| Offset -5 cm | <kbd>Ctrl</kbd> + <kbd>Page Down</kbd> |
+| Menu (scherm instellen) | <kbd>Ctrl</kbd> + <kbd>T</kbd> |
+
+Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor wat het scherm toont (de harde stop van EarthAssist blijft op het ontwerp) en staat na het laden weer op 0.
+
+## Mappen
+
+| Bestand | Inhoud |
+|---|---|
+| `scripts/Earthworks.lua` | De specialization: de xml, de toetsen en het meten via EarthAssist |
+| `scripts/EarthworksScreen.lua` | Het schermvlak, het tekenvlak (van LoadAssist), het werkscherm, de instellingen en het menu |
+| `textures/shapes.png` | Vier witte vormen (schijf, driehoek, afgerond vierkant, bak) die het scherm inkleurt |
+| `sounds/*.ogg` | De piepjes: `hoog`, `goed`, `laag` en `diep` |
+| `tools/maak-afbeeldingen.ps1` | Maakt `shapes.png` en `icon.png` opnieuw |
+| `tools/maak-geluiden.ps1` | Berekent de piepjes en zet ze met ffmpeg (libvorbis) om naar `sounds/*.ogg`; toonhoogte en lengte staan onderaan het script |
+| `tools/proefdraai.ps1` | Voert de scripts buiten het spel uit met een nagebootst spel, controleert de uitkomsten en tekent `docs/scherm-voorbeeld.png`. Gebruikt de Lua van OBS Studio. |
+
+Trimble en Earthworks zijn merken van Trimble Inc. Het scherm is nagetekend; er zitten geen bestanden van Trimble in deze mod.

@@ -1,0 +1,2286 @@
+-- =====================================================================================================================
+-- EarthworksScreen: het werkscherm in de cabine als lichtgevende laag, met dezelfde techniek als LoadAssist.
+--
+-- Vanuit de binnencamera tekent Earthworks het scherm zelf, precies over het 3D-scherm heen en met perspectief. Het
+-- licht in het spel heeft daar geen invloed op, dus het scherm licht op, ook 's nachts. Van buitenaf zie je het
+-- 3D-scherm van het voertuig.
+--
+-- Het schermvlak wordt bij het eerste tekenen bepaald uit mainScreenNode (of uit de hoek-nodes); de uitkomst staat in
+-- log.txt. Met <screen> in de xml van het voertuig is alles bij te stellen; zie README.md.
+--
+-- Het werkscherm zelf (onderaan dit bestand) is opgebouwd uit effen vlakken, lijnen, vier vormen
+-- (textures/shapes.png) en de letters van EarthAssist. Alle plekken zijn pixels van het voorbeeldscherm (571 x 365).
+-- =====================================================================================================================
+
+EarthworksScreen = {}
+local Screen = EarthworksScreen
+
+Screen.MOD_DIR    = g_currentModDirectory or ""
+Screen.PIXEL_FILE = "textures/pixel.png"  -- wit vlakje voor alle effen vlakken
+Screen.SHAPE_FILE = "textures/shapes.png" -- witte vormen van 64 x 64: schijf, driehoek (punt omlaag), afgerond vierkant, bak
+Screen.images     = {}                    -- bestandsnaam -> overlay (of false)
+Screen.fonts      = {}                    -- "regular" / "bold" -> de letters van EarthAssist (of false)
+
+Screen.REF_W, Screen.REF_H = 571, 365 -- het voorbeeldscherm: alle plekken en maten van het werkscherm zijn pixels hierin
+Screen.REACH    = 9    -- m: straal van de stippelcirkel om de machine (groter als de bak verder komt)
+Screen.BAR_STEP = 0.05 -- m per blokje van de lichtbalk
+Screen.TOL_MAX  = 0.5  -- m: de grootste grens voor groen die het menu toestaat
+
+-- Het venster van elke vorm in shapes.png (s0, t0, s1, t1), 3 pixels binnen zijn vakje
+local DISC, TRIANGLE, ROUNDED, BUCKET = 1, 2, 3, 4
+local SHAPES = {}
+for i = 1, 4 do
+    SHAPES[i] = { ((i - 1) * 64 + 3) / 256, 3 / 64, (i * 64 - 3) / 256, 61 / 64 }
+end
+
+-- "rrggbb" -> kleur zoals setOverlayColor hem wil (lineair)
+local function hex(str, alpha)
+    local c = {}
+    for i = 1, 3 do
+        c[i] = (tonumber(string.sub(str, 2 * i - 1, 2 * i), 16) / 255) ^ 2.2
+    end
+    c[4] = alpha or 1
+    return c
+end
+
+local C = {
+    black    = hex("000000"), white   = hex("ffffff"), dark  = hex("26262b"), label = hex("c4c4cc"),
+    yellow   = hex("f5b21a"), panel   = hex("3d3d45"), strip = hex("48484f"), button = hex("5a5a64"),
+    sand     = hex("8f7140"), sandDark = hex("7c6136"), ground = hex("6a5230"), line = hex("3a2c18"),
+    green    = hex("3cc24a"), blue    = hex("2f80ed"), red   = hex("e23b30"), glass = hex("1e2a33"),
+    barOff   = hex("6d7079"), machine = hex("f2c21b"), machineDark = hex("c79a12"),
+    edge     = hex("b06cf0"), orange  = hex("f08a1c"), debug = { 1, 0, 1, 1 },
+    trackDark = hex("2b2c30"), steel = hex("5c5f66"), cyan = hex("29c5e6"),
+    mapRed = hex("e23b30", 0.55), mapGreen = hex("3cc24a", 0.55), mapBlue = hex("2f80ed", 0.55), mapGrey = hex("c4c4cc", 0.35),
+}
+
+-- De vakken van het werkscherm per indeling (1, 2 of 3 vakken); name staat in het menu
+Screen.LAYOUTS = {
+    { { x = 38, y = 80, w = 477, h = 227, name = "VAK" } },
+    { { x = 38, y = 80, w = 237, h = 227, name = "LINKS" }, { x = 278, y = 80, w = 237, h = 227, name = "RECHTS" } },
+    { { x = 181, y = 80, w = 334, h = 227, name = "RECHTS" }, { x = 38, y = 80, w = 140, h = 110, name = "LINKSBOVEN" },
+      { x = 38, y = 193, w = 140, h = 114, name = "LINKSONDER" } },
+}
+-- De aanzichten: in deze volgorde bladert het menu erdoor; per aanzicht de functie die hem tekent en de naam
+Screen.VIEW_ORDER = { "plan", "profile", "section", "view3d" }
+Screen.VIEW_INFO = {
+    plan = { "drawPlan", "BOVENAANZICHT" }, profile = { "drawProfile", "ZIJAANZICHT" },
+    section = { "drawSection", "DWARSPROFIEL" }, view3d = { "drawView3d", "3D" },
+}
+-- De keuzes uit het menu, voor alle savegames bewaard (modSettings). above / below: groen van zoveel m boven tot
+-- zoveel m onder het doel; daarboven rood, daaronder blauw. yaw / tilt: de camera van het 3D-aanzicht (graden rond de
+-- kraan vanaf achter, + = naar rechts; graden boven de grond), in het menu met slepen. zooms: per aanzicht hoeveel meter
+-- in beeld (x de standaard, kleiner = dichterbij), in het menu met het muiswiel.
+-- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
+-- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
+-- langs de lijn A-B.
+Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
+    zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
+    beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en" }
+Screen.POINTS = { "left", "center", "right", "two" }
+Screen.POINT_NAMES = { left = "LINKS", center = "MIDDEN", right = "RECHTS", two = "2 PUNTEN" }
+-- De talen van het scherm. De teksten in de code zijn Nederlands; g.text zoekt ze hier op in de gekozen taal (een
+-- tekst die er niet in staat, zoals een naam of een getal, blijft zoals hij is).
+Screen.LANGUAGES = { "en", "nl", "de" }
+Screen.LANGUAGE_NAMES = { en = "ENGLISH", nl = "NEDERLANDS", de = "DEUTSCH" }
+Screen.TEXT = { nl = {}, en = {}, de = {} }
+for _, row in ipairs({ -- Nederlands, Engels, Duits
+    { "VAK", "PANEL", "FELD" }, { "LINKS", "LEFT", "LINKS" }, { "RECHTS", "RIGHT", "RECHTS" }, { "MIDDEN", "CENTER", "MITTE" },
+    { "LINKSBOVEN", "TOP LEFT", "LINKS OBEN" }, { "LINKSONDER", "BOTTOM LEFT", "LINKS UNTEN" },
+    { "BOVENAANZICHT", "TOP VIEW", "DRAUFSICHT" }, { "ZIJAANZICHT", "SIDE VIEW", "SEITENANSICHT" },
+    { "DWARSPROFIEL", "CROSS SECTION", "QUERPROFIL" }, { "2 PUNTEN", "2 POINTS", "2 PUNKTE" },
+    { "TE DIEP", "TOO DEEP", "ZU TIEF" }, { "AFGRAVEN", "CUT", "ABTRAG" }, { "OPHOGEN", "FILL", "AUFTRAG" },
+    { "NAAM VAN DE BAK", "ATTACHMENT NAME", "ANBAUGERÄT" }, { "LIJN", "LINE", "LINIE" },
+    { "GEEN BAK HERKEND", "NO BUCKET FOUND", "KEIN LÖFFEL ERKANNT" }, { "A GEZET", "A SET", "A GESETZT" },
+    { "B GEZET", "B SET", "B GESETZT" }, { "PUNTEN GEWIST", "POINTS CLEARED", "PUNKTE GELÖSCHT" },
+    { "NOG EEN KEER KLIKKEN OM TE WISSEN", "CLICK AGAIN TO CLEAR", "ZUM LÖSCHEN NOCHMAL KLICKEN" },
+    { "KAART GEWIST", "MAP CLEARED", "KARTE GELÖSCHT" },
+    { "ZET EERST A EN B, MINSTENS 1 M UIT ELKAAR", "SET A AND B FIRST, AT LEAST 1 M APART", "ERST A UND B SETZEN, MIND. 1 M AUSEINANDER" },
+    { "Vlak hier", "Flat here", "Ebene hier" }, { "Helling A-B", "Slope A-B", "Gefälle A-B" },
+    { "VLAK HIER GEMAAKT", "FLAT HERE CREATED", "EBENE HIER ERSTELLT" },
+    { "HELLING A-B GEMAAKT", "SLOPE A-B CREATED", "GEFÄLLE A-B ERSTELLT" },
+    { "KAN NIET IN DEZE EARTHASSIST", "NOT POSSIBLE IN THIS EARTHASSIST", "IN DIESEM EARTHASSIST NICHT MÖGLICH" },
+    { "ALLEEN DE HOST", "HOST ONLY", "NUR DER HOST" }, { "DE LIJST IS VOL", "THE LIST IS FULL", "DIE LISTE IST VOLL" },
+    { "MISLUKT", "FAILED", "FEHLGESCHLAGEN" }, { "AAN", "ON", "AN" }, { "UIT", "OFF", "AUS" },
+    { "AUTOMATISCH (ONDER DE BAK)", "AUTOMATIC (UNDER THE BUCKET)", "AUTOMATISCH (UNTER DEM LÖFFEL)" },
+    { "GROEN OP HOOGTE", "GREEN ON GRADE", "GRÜN AUF HÖHE" }, { "BOVEN", "ABOVE", "OBEN" }, { "ONDER", "BELOW", "UNTEN" },
+    { "ERBOVEN ROOD, ERONDER BLAUW", "ABOVE RED, BELOW BLUE", "DARÜBER ROT, DARUNTER BLAU" },
+    { "INDELING", "LAYOUT", "AUFTEILUNG" }, { "AANZICHTEN", "VIEWS", "ANSICHTEN" }, { "GELUID", "SOUND", "TON" },
+    { "PIEPJES", "BEEPS", "PIEPTÖNE" }, { "VOLUME", "VOLUME", "LAUTSTÄRKE" },
+    { "SNEL = HOOG   TOON = GOED   TRAAG = LAAG", "FAST = HIGH   TONE = GOOD   SLOW = LOW", "SCHNELL = HOCH   TON = GUT   LANGSAM = TIEF" },
+    { "KAART VAN DE BAK (BOVENAANZICHT)", "BUCKET MAP (TOP VIEW)", "LÖFFELKARTE (DRAUFSICHT)" },
+    { "TONEN", "SHOW", "ANZEIGEN" }, { "ZEKER?", "SURE?", "SICHER?" }, { "WISSEN", "CLEAR", "LÖSCHEN" },
+    { "ROOD = HOOG   GROEN = GOED   BLAUW = LAAG", "RED = HIGH   GREEN = GOOD   BLUE = LOW", "ROT = HOCH   GRÜN = GUT   BLAU = TIEF" },
+    { "MEETPUNT OP DE BAK", "GUIDANCE POINT ON THE BUCKET", "MESSPUNKT AM LÖFFEL" }, { "PUNT", "POINT", "PUNKT" },
+    { "LICHTBALK EN PIEPJES VOLGEN DIT PUNT", "LIGHTBAR AND BEEPS FOLLOW THIS POINT", "LICHTLEISTE UND PIEPTÖNE FOLGEN DIESEM PUNKT" },
+    { "PUNTEN MET DE BAK", "POINTS WITH THE BUCKET", "PUNKTE MIT DEM LÖFFEL" }, { "A HIER", "A HERE", "A HIER" },
+    { "B HIER", "B HERE", "B HIER" }, { "AFSTAND", "DISTANCE", "ABSTAND" }, { "HOOGTEVERSCHIL", "HEIGHT DIFFERENCE", "HÖHENUNTERSCHIED" },
+    { "HELLING", "SLOPE", "GEFÄLLE" }, { "LIJN A-B", "LINE A-B", "LINIE A-B" },
+    { "ONTWERP IN EARTHASSIST", "DESIGN IN EARTHASSIST", "ENTWURF IN EARTHASSIST" }, { "VLAK HIER", "FLAT HERE", "EBENE HIER" },
+    { "HELLING A-B", "SLOPE A-B", "GEFÄLLE A-B" }, { "TAAL", "LANGUAGE", "SPRACHE" },
+}) do
+    Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
+end
+
+-- Een tekst in de gekozen taal. shortcut: een naam (bak, ontwerp) die toevallig gelijk is aan een tekst hierboven
+-- wordt mee vertaald; pas aan als dat ooit stoort.
+function Screen.tr(str)
+    return Screen.TEXT[Screen.settings.lang][str] or str
+end
+-- per toestand de tijd tussen twee piepjes in seconden en het eigen geluid
+Screen.BEEP = { above = 0.25, on = 0.28, below = 0.8, overcut = 0.12,
+    files = { above = "sounds/hoog.ogg", on = "sounds/goed.ogg", below = "sounds/laag.ogg", overcut = "sounds/diep.ogg" } } -- tools/maak-geluiden.ps1
+Screen.TILT_MIN, Screen.TILT_MAX, Screen.ZOOM_MIN, Screen.ZOOM_MAX = 10, 85, 0.5, 2
+Screen.LIGHTBAR = { x = 13, mid = 194, w = 21, seg = 10, gap = 2, n = 9 } -- n blokjes boven en n onder het midden
+
+local function exists(node)
+    return node ~= nil and node ~= 0 and entityExists(node)
+end
+
+local function normalize(x, y, z)
+    local len = math.sqrt(x * x + y * y + z * z)
+    if len < 0.000001 then
+        return 0, 0, 0, 0
+    end
+    return x / len, y / len, z / len, len
+end
+
+-- =====================================================================================================================
+-- AFBEELDINGEN EN LETTERS
+-- =====================================================================================================================
+-- Een afbeelding als overlay, één keer per bestand (gedeeld door alle voertuigen)
+function Screen.getImage(filename)
+    local cached = Screen.images[filename]
+    if cached == nil then
+        local id = (createImageOverlay ~= nil and fileExists(filename)) and createImageOverlay(filename) or 0
+        if id == nil or id == 0 then
+            Logging.warning("Earthworks: afbeelding '%s' niet gevonden.", filename)
+        end
+        cached = (id ~= nil and id ~= 0) and id or false
+        Screen.images[filename] = cached
+    end
+    return cached or nil
+end
+
+function Screen.getPixel()
+    return Screen.getImage(Screen.MOD_DIR .. Screen.PIXEL_FILE)
+end
+
+-- De letters van EarthAssist (Archivo): de afbeelding met alle letters en de maten per getekende grootte
+-- (EarthAssistFontData). key = "regular" of "bold". nil als EarthAssist ze niet (meer zo) heeft: dan geen tekst.
+function Screen.loadFont(key)
+    local font = Screen.fonts[key]
+    if font == nil then
+        font = false
+        local env = Earthworks.earthAssist()
+        local data = env ~= nil and env.EarthAssistFontData or nil
+        local dir = (env ~= nil and type(env.EarthAssistFont) == "table") and env.EarthAssistFont.MOD_DIR or nil
+        if type(data) == "table" and type(data.sets) == "table" and type(data.sets[key]) == "table" and #data.sets[key] > 0
+            and type(data.textures) == "table" and type(data.textures[key]) == "string" and type(dir) == "string"
+            and type(data.width) == "number" and type(data.height) == "number" then
+            local overlay = Screen.getImage(dir .. data.textures[key])
+            if overlay ~= nil then
+                font = { overlay = overlay, sets = data.sets[key], width = data.width, height = data.height, glyphs = {} }
+            end
+        end
+        if not font then
+            Logging.warning("Earthworks: de letters van EarthAssist (%s) zijn niet gevonden; het scherm blijft zonder tekst.", key)
+        end
+        Screen.fonts[key] = font
+    end
+    return font or nil
+end
+
+-- De tekens van de kleinste getekende grootte waarvan de hoofdletters minstens capPx pixels hoog zijn (de groottes
+-- staan van klein naar groot), en die hoogte. Per teken: w, h, ox, bottom, adv (pixels) en tex (venster in de afbeelding).
+function Screen.pickGlyphs(font, capPx)
+    local set = font.sets[#font.sets]
+    for i = 1, #font.sets do
+        if (font.sets[i].cap or 0) >= capPx then
+            set = font.sets[i]
+            break
+        end
+    end
+    local glyphs = font.glyphs[set]
+    if glyphs == nil then
+        glyphs = {}
+        if type(set.data) == "string" then
+            for cp, x, y, w, h, ox, top, adv in string.gmatch(set.data, "(%d+),(%d+),(%d+),(%d+),(%d+),(%-?%d+),(%-?%d+),([%d%.]+);") do
+                x, y, w, h = tonumber(x), tonumber(y), tonumber(w), tonumber(h)
+                glyphs[tonumber(cp)] = { w = w, h = h, ox = tonumber(ox), bottom = tonumber(top) - h, adv = tonumber(adv),
+                    tex = { x / font.width, 1 - (y + h) / font.height, (x + w) / font.width, 1 - y / font.height } }
+            end
+        end
+        font.glyphs[set] = glyphs
+    end
+    return glyphs, math.max(set.cap or 1, 1)
+end
+
+-- Een tekst als lijst van tekens (UTF-8 -> nummers)
+function Screen.codepoints(str)
+    local list, i, n = {}, 1, string.len(str)
+    while i <= n do
+        local c = string.byte(str, i)
+        local cp, len = c, 1
+        if c >= 240 and i + 3 <= n then
+            cp = (c - 240) * 262144 + (string.byte(str, i + 1) - 128) * 4096 + (string.byte(str, i + 2) - 128) * 64 + (string.byte(str, i + 3) - 128)
+            len = 4
+        elseif c >= 224 and i + 2 <= n then
+            cp = (c - 224) * 4096 + (string.byte(str, i + 1) - 128) * 64 + (string.byte(str, i + 2) - 128)
+            len = 3
+        elseif c >= 192 and i + 1 <= n then
+            cp = (c - 192) * 64 + (string.byte(str, i + 1) - 128)
+            len = 2
+        end
+        list[#list + 1] = cp
+        i = i + len
+    end
+    return list
+end
+
+-- Kaart dicht: alle overlays weg
+function Screen:deleteMap()
+    for _, id in pairs(Screen.images) do
+        if id then
+            delete(id)
+        end
+    end
+    for _, id in pairs(Screen.samples) do
+        if id then
+            delete(id)
+        end
+    end
+    Screen.images, Screen.fonts, Screen.samples = {}, {}, {}
+end
+
+-- =====================================================================================================================
+-- INSTELLINGEN: één bestand voor alle savegames, net als de taal van EarthAssist
+-- =====================================================================================================================
+function Screen.settingsPath()
+    if getUserProfileAppPath == nil then
+        return nil
+    end
+    return getUserProfileAppPath() .. "modSettings/FS25_0_Earthworks.xml"
+end
+
+-- Een grens voor groen: in hele cm, tussen 0 en TOL_MAX
+local function tolerance(value, default)
+    value = tonumber(value)
+    if value == nil or value ~= value then
+        return default
+    end
+    return math.floor(math.clamp(value, 0, Screen.TOL_MAX) * 100 + 0.5) / 100
+end
+
+-- Een getal uit het bestand, tussen lo en hi
+local function number(value, default, lo, hi)
+    value = tonumber(value)
+    if value == nil or value ~= value then
+        return default
+    end
+    return math.clamp(value, lo, hi)
+end
+
+function Screen.loadSettings()
+    local path = Screen.settingsPath()
+    if path == nil or XMLFile == nil or fileExists == nil or not fileExists(path) then
+        return
+    end
+    local S = Screen.settings
+    pcall(function()
+        local xml = XMLFile.load("EarthworksSettings", path)
+        if xml == nil then
+            return
+        end
+        local layout = tonumber(xml:getString("earthworks.layout"))
+        if Screen.LAYOUTS[layout] ~= nil then
+            S.layout = layout
+        end
+        for i = 1, 3 do
+            local key = xml:getString("earthworks.slot" .. i)
+            if Screen.VIEW_INFO[key] ~= nil then
+                S.slots[i] = key
+            end
+        end
+        S.above = tolerance(xml:getString("earthworks.greenAbove"), S.above)
+        S.below = tolerance(xml:getString("earthworks.greenBelow"), S.below)
+        S.yaw = number(xml:getString("earthworks.view3dYaw"), S.yaw, -180, 180)
+        S.tilt = number(xml:getString("earthworks.view3dTilt"), S.tilt, Screen.TILT_MIN, Screen.TILT_MAX)
+        for view, zoom in pairs(S.zooms) do -- view3dZoom, planZoom, ...
+            S.zooms[view] = number(xml:getString("earthworks." .. view .. "Zoom"), zoom, Screen.ZOOM_MIN, Screen.ZOOM_MAX)
+        end
+        S.volume = number(xml:getString("earthworks.beepVolume"), S.volume, 0.1, 1)
+        if Screen.POINT_NAMES[xml:getString("earthworks.guidePoint")] ~= nil then
+            S.point = xml:getString("earthworks.guidePoint")
+        end
+        if Screen.LANGUAGE_NAMES[xml:getString("earthworks.language")] ~= nil then
+            S.lang = xml:getString("earthworks.language")
+        end
+        for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
+            local v = xml:getString("earthworks." .. name)
+            if v == "true" or v == "false" then
+                S[key] = v == "true"
+            end
+        end
+        xml:delete()
+    end)
+end
+
+function Screen.saveSettings()
+    local path = Screen.settingsPath()
+    if path == nil or XMLFile == nil then
+        return
+    end
+    local S = Screen.settings
+    pcall(function()
+        if createFolder ~= nil then
+            createFolder(getUserProfileAppPath() .. "modSettings/")
+        end
+        local xml = XMLFile.create("EarthworksSettings", path, "earthworks")
+        if xml ~= nil then
+            xml:setString("earthworks.layout", tostring(S.layout))
+            for i = 1, 3 do
+                xml:setString("earthworks.slot" .. i, S.slots[i])
+            end
+            xml:setString("earthworks.greenAbove", string.format("%.2f", S.above))
+            xml:setString("earthworks.greenBelow", string.format("%.2f", S.below))
+            xml:setString("earthworks.view3dYaw", string.format("%.1f", S.yaw))
+            xml:setString("earthworks.view3dTilt", string.format("%.1f", S.tilt))
+            for view, zoom in pairs(S.zooms) do
+                xml:setString("earthworks." .. view .. "Zoom", string.format("%.2f", zoom))
+            end
+            xml:setString("earthworks.beepVolume", string.format("%.1f", S.volume))
+            xml:setString("earthworks.guidePoint", S.point)
+            xml:setString("earthworks.language", S.lang)
+            for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
+                xml:setString("earthworks." .. name, tostring(S[key] == true))
+            end
+            xml:save()
+            xml:delete()
+        end
+    end)
+end
+
+Screen.loadSettings()
+
+-- Hoe ver d (m, + = boven het doel) buiten het groen ligt: 0 = op hoogte. nil zonder waarde.
+function Screen.offGrade(d)
+    if d == nil then
+        return nil
+    end
+    return math.max(d > 0 and d - Screen.settings.above or -d - Screen.settings.below, 0)
+end
+
+-- De waarde van het meetpunt (cut = Earthworks.measure().cut). Bij twee punten het laagste van links en rechts, zodat
+-- de kant die het eerst te diep gaat telt.
+function Screen.guide(cut, point)
+    if point ~= "two" then
+        return cut[point]
+    elseif cut.left ~= nil and cut.right ~= nil then
+        return math.min(cut.left, cut.right)
+    end
+    return cut.left or cut.right
+end
+
+-- Te diep: een punt van de snijkant zit onder het groen
+function Screen.isOvercut(cut)
+    for _, key in ipairs({ "left", "center", "right" }) do
+        if cut[key] ~= nil and cut[key] < -Screen.settings.below then
+            return true
+        end
+    end
+    return false
+end
+
+-- Seconden tussen twee piepjes en welk geluid, of nil = stil: snel en hoog te hoog, een doorlopende toon op hoogte,
+-- traag en laag te laag, een snel alarm te diep. Alleen binnen het bereik van de lichtbalk.
+function Screen.beepInterval(s)
+    local B = Screen.BEEP
+    if not Screen.settings.beep or s.m == nil then
+        return nil
+    elseif s.overcut then
+        return B.overcut, "overcut"
+    end
+    local off = Screen.offGrade(s.guide)
+    if off == nil or off > Screen.LIGHTBAR.n * Screen.BAR_STEP then
+        return nil
+    end
+    local kind = off == 0 and "on" or s.guide > 0 and "above" or "below"
+    return B[kind], kind
+end
+
+Screen.samples = {} -- per soort het geladen geluid, of false als het niet laadde
+function Screen.playBeep(kind)
+    if Screen.samples[kind] == nil then
+        Screen.samples[kind] = false
+        local file = Screen.MOD_DIR .. Screen.BEEP.files[kind]
+        local id = createSample ~= nil and createSample("earthworksBeep") or 0
+        if id ~= 0 and loadSample(id, file, false) then
+            setSampleGroup(id, AudioGroup.GUI)
+            Screen.samples[kind] = id
+        else
+            Logging.warning("Earthworks: het piepje '%s' kon niet worden geladen.", file)
+            if id ~= 0 then
+                delete(id)
+            end
+        end
+    end
+    if Screen.samples[kind] then
+        playSample(Screen.samples[kind], 1, Screen.settings.volume, 0, 0, 0)
+    end
+end
+
+-- Elk beeld van het voertuig waar de speler in zit, ook zonder getekend scherm: de kaart bijhouden en piepen
+function Screen.listen(s)
+    if s.m ~= nil then
+        Earthworks.recordPass(s.m.edge, s.terrain)
+    end
+    local interval, kind = Screen.beepInterval(s)
+    local now = getTimeSec()
+    if interval ~= nil and now - (Screen.lastBeep or -math.huge) >= interval then
+        Screen.playBeep(kind)
+        Screen.lastBeep = now
+    end
+end
+
+-- =====================================================================================================================
+-- SCHERMVLAK (overgenomen van LoadAssist)
+-- Alles in het assenstelsel van mainScreenNode, zodat het meebeweegt met de cabine. Twee manieren:
+--   * hoek-nodes (<screen topLeftNode topRightNode bottomLeftNode>): drie lege nodes die in de GIANTS Editor op de
+--     hoeken van het beeld zijn gezet. Midden, stand en maat komen dan precies daaruit.
+--   * anders automatisch:
+--       - midden en maat: de omsluitende bol van de vorm van mainScreenNode (straal = halve diagonaal) en de
+--         verhouding breedte/hoogte, of <screen size>
+--       - normaal (naar de bestuurder) en omhoog: de Z- en Y-as van alignNode, zonder alignNode die van mainScreenNode
+-- Daarna draait roll het vlak en schuift offset het op (rechts, omhoog en naar de bestuurder).
+-- =====================================================================================================================
+-- Wereld-meters per eenheid langs (dx, dy, dz) in node: de node of zijn ouders kunnen geschaald zijn
+function Screen.worldLength(node, dx, dy, dz)
+    local ax, ay, az = localToWorld(node, 0, 0, 0)
+    local bx, by, bz = localToWorld(node, dx, dy, dz)
+    local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2 + (bz - az) ^ 2)
+    return len > 0.000001 and len or 1
+end
+
+-- -1 als node gespiegeld in de wereld staat (een oneven aantal negatieve schalen in de node en zijn ouders), anders 1.
+-- Dan wijst rechts x omhoog, in de node uitgerekend, naar de achterkant van het beeld.
+function Screen.handedness(node)
+    local ox, oy, oz = localToWorld(node, 0, 0, 0)
+    local ax, ay, az = localToWorld(node, 1, 0, 0)
+    local bx, by, bz = localToWorld(node, 0, 1, 0)
+    local cx, cy, cz = localToWorld(node, 0, 0, 1)
+    ax, ay, az, bx, by, bz, cx, cy, cz = ax - ox, ay - oy, az - oz, bx - ox, by - oy, bz - oz, cx - ox, cy - oy, cz - oz
+    local det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    return det < 0 and -1 or 1
+end
+
+-- Het vlak uit de drie hoek-nodes: rechts = linksboven -> rechtsboven, omhoog = linksonder -> linksboven (loodrecht op
+-- rechts gemaakt), normaal = rechts x omhoog (naar de bestuurder), midden = halverwege rechtsboven en linksonder.
+-- nil als er geen hoek-nodes zijn, of (met een waarschuwing) als ze niet bruikbaar zijn.
+function Screen.frameFromCorners(cfg, node)
+    local corners = cfg.corners or {}
+    local tl, tr, bl = corners[1], corners[2], corners[3]
+    if tl == nil and tr == nil and bl == nil then
+        return nil
+    end
+    if not (exists(tl) and exists(tr) and exists(bl)) then
+        Logging.warning("Earthworks: <screen> heeft topLeftNode, topRightNode en bottomLeftNode alle drie nodig; de hoek-nodes worden niet gebruikt.")
+        return nil
+    end
+    local ax, ay, az = worldToLocal(node, getWorldTranslation(tl))
+    local bx, by, bz = worldToLocal(node, getWorldTranslation(tr))
+    local lx, ly, lz = worldToLocal(node, getWorldTranslation(bl))
+    local rx, ry, rz, w = normalize(bx - ax, by - ay, bz - az)
+    local vx, vy, vz = ax - lx, ay - ly, az - lz
+    local d = vx * rx + vy * ry + vz * rz
+    local ux, uy, uz, h = normalize(vx - d * rx, vy - d * ry, vz - d * rz)
+    if w < 0.001 or h < 0.001 then
+        Logging.warning("Earthworks: de hoek-nodes van <screen> liggen te dicht op elkaar of op één lijn; ze worden niet gebruikt.")
+        return nil
+    end
+    local hand = Screen.handedness(node) -- in een gespiegelde node wijst rechts x omhoog van het beeld af
+    local f = { cx = (bx + lx) * 0.5, cy = (by + ly) * 0.5, cz = (bz + lz) * 0.5,
+                nx = hand * (ry * uz - rz * uy), ny = hand * (rz * ux - rx * uz), nz = hand * (rx * uy - ry * ux),
+                rx = rx, ry = ry, rz = rz, ux = ux, uy = uy, uz = uz, w = w, h = h, source = "de hoek-nodes" }
+    -- Zit de camera achter het vlak, dan zijn links en rechts (of boven en onder) verwisseld en staat het beeld gespiegeld
+    local camera = getCamera ~= nil and getCamera() or 0
+    if exists(camera) then
+        local cx, cy, cz = worldToLocal(node, getWorldTranslation(camera))
+        if (cx - f.cx) * f.nx + (cy - f.cy) * f.ny + (cz - f.cz) * f.nz < 0 then
+            Logging.warning("Earthworks: de hoek-nodes van <screen> lijken verwisseld (links en rechts, of boven en onder); het beeld staat gespiegeld.")
+        end
+    end
+    return f
+end
+
+-- Het vlak automatisch: midden en maat uit de vorm van het hoofdscherm, de stand uit alignNode of het hoofdscherm zelf
+function Screen.frameFromShape(vehicle, node)
+    local cfg = vehicle.spec_earthworks.screen
+    if getShapeGeometryBoundingSphere == nil then
+        return nil
+    end
+    local ok, cx, cy, cz, radius = pcall(getShapeGeometryBoundingSphere, node)
+    if not ok or radius == nil or radius <= 0 then
+        Logging.warning("Earthworks: het hoofdscherm heeft geen vorm; zet hoek-nodes in <screen>, anders wordt het scherm niet als lichtgevende laag getekend.")
+        return nil
+    end
+
+    -- Normaal: de Z-as van alignNode, zonder alignNode die van het hoofdscherm zelf. Zit de schuine stand in de vorm
+    -- (en niet in de node), dan klopt dat niet: zet dan hoek-nodes of een alignNode.
+    local align = exists(cfg.alignNode) and cfg.alignNode or node
+    local source = align == node and "mainScreenNode" or "alignNode"
+    local nx, ny, nz = normalize(localDirectionToLocal(align, node, 0, 0, 1))
+    if nx == 0 and ny == 0 and nz == 0 then
+        Logging.warning("Earthworks: de stand van het scherm is niet te bepalen; zet hoek-nodes of alignNode in <screen>.")
+        return nil
+    end
+    -- De camera in de cabine (binnen 3 m) zit altijd vóór het scherm
+    local camera = getCamera ~= nil and getCamera() or 0
+    if exists(camera) then
+        local wx, wy, wz = getWorldTranslation(camera)
+        local mx, my, mz = localToWorld(node, cx, cy, cz)
+        local lx, ly, lz = worldToLocal(node, wx, wy, wz)
+        local dx, dy, dz = lx - cx, ly - cy, lz - cz
+        if (wx - mx) ^ 2 + (wy - my) ^ 2 + (wz - mz) ^ 2 < 9 and dx * nx + dy * ny + dz * nz < 0 then
+            nx, ny, nz = -nx, -ny, -nz
+        end
+    end
+
+    -- Omhoog: Y van dezelfde node, anders omhoog van het voertuig (ligt het scherm plat: vooruit), in het vlak gelegd
+    local function inPlane(x, y, z)
+        local d = x * nx + y * ny + z * nz
+        return normalize(x - d * nx, y - d * ny, z - d * nz)
+    end
+    local ux, uy, uz, ulen = inPlane(localDirectionToLocal(align, node, 0, 1, 0))
+    if ulen < 0.2 then
+        ux, uy, uz, ulen = inPlane(localDirectionToLocal(vehicle.rootNode, node, 0, 1, 0))
+    end
+    if ulen < 0.2 then
+        ux, uy, uz, ulen = inPlane(localDirectionToLocal(vehicle.rootNode, node, 0, 0, 1))
+    end
+    if ulen < 0.000001 then
+        Logging.warning("Earthworks: kan 'omhoog' van het scherm niet bepalen; het scherm wordt niet als lichtgevende laag getekend.")
+        return nil
+    end
+    -- Rechts = omhoog x normaal; in een gespiegelde node andersom, anders staat het beeld in spiegelschrift
+    local hand = Screen.handedness(node)
+    local rx, ry, rz = normalize(hand * (uy * nz - uz * ny), hand * (uz * nx - ux * nz), hand * (ux * ny - uy * nx))
+
+    -- Maat: <screen size> in meter, anders uit de straal (halve diagonaal) en de verhouding breedte/hoogte
+    local w, h
+    if cfg.size ~= nil then
+        w, h = cfg.size[1] / Screen.worldLength(node, rx, ry, rz), cfg.size[2] / Screen.worldLength(node, ux, uy, uz)
+    else
+        local a = math.max(cfg.aspect, 0.01)
+        w, h = 2 * radius * a / math.sqrt(1 + a * a), 2 * radius / math.sqrt(1 + a * a)
+    end
+    return { cx = cx, cy = cy, cz = cz, nx = nx, ny = ny, nz = nz, rx = rx, ry = ry, rz = rz, ux = ux, uy = uy, uz = uz,
+             w = w, h = h, source = string.format("de vorm (straal %.4f), stand uit %s", radius, source) }
+end
+
+function Screen.computeFrame(vehicle)
+    local spec = vehicle.spec_earthworks
+    local cfg = spec.screen
+    cfg.frameDone, cfg.frame = true, nil
+    local node = spec.mainScreenNode
+    if not exists(node) or localDirectionToLocal == nil then
+        Logging.warning("Earthworks: <earthworks mainScreenNode> ontbreekt; het scherm wordt niet getekend.")
+        return
+    end
+    local f = Screen.frameFromCorners(cfg, node) or Screen.frameFromShape(vehicle, node)
+    if f == nil then
+        return
+    end
+    local cx, cy, cz, nx, ny, nz = f.cx, f.cy, f.cz, f.nx, f.ny, f.nz
+    local rx, ry, rz, ux, uy, uz = f.rx, f.ry, f.rz, f.ux, f.uy, f.uz
+    if cfg.roll ~= 0 then -- rechts en omhoog samen in het vlak draaien
+        local c, s = math.cos(math.rad(cfg.roll)), math.sin(math.rad(cfg.roll))
+        rx, ry, rz, ux, uy, uz = rx * c + ux * s, ry * c + uy * s, rz * c + uz * s, ux * c - rx * s, uy * c - ry * s, uz * c - rz * s
+    end
+    if cfg.offset ~= nil then -- in meter, ook als de node geschaald is
+        local o1 = cfg.offset[1] / Screen.worldLength(node, rx, ry, rz)
+        local o2 = cfg.offset[2] / Screen.worldLength(node, ux, uy, uz)
+        local o3 = (cfg.offset[3] or 0) / Screen.worldLength(node, nx, ny, nz)
+        cx, cy, cz = cx + o1 * rx + o2 * ux + o3 * nx, cy + o1 * ry + o2 * uy + o3 * ny, cz + o1 * rz + o2 * uz + o3 * nz
+    end
+
+    -- Wereld-meters per eenheid van het vlak, voor de lettergrootte en de maat in de log
+    local wpuU, wpuV = Screen.worldLength(node, rx, ry, rz), Screen.worldLength(node, ux, uy, uz)
+    cfg.frame = { node = node, cx = cx, cy = cy, cz = cz, nx = nx, ny = ny, nz = nz, rx = rx, ry = ry, rz = rz,
+                  ux = ux, uy = uy, uz = uz, meshW = f.w, meshH = f.h, wpuU = wpuU, wpuV = wpuV }
+    Logging.info("Earthworks: scherm %.4f x %.4f m uit %s; midden %.4f %.4f %.4f, normaal %.3f %.3f %.3f, omhoog %.3f %.3f %.3f",
+        f.w * wpuU, f.h * wpuV, f.source, cx, cy, cz, nx, ny, nz, ux, uy, uz)
+end
+
+-- =====================================================================================================================
+-- TEKENVLAK
+-- Punten op het schermvlak (u = rechts, v = omhoog, vanuit het midden) gaan via een homografie door de vier
+-- geprojecteerde hoeken naar het beeld. Elk vlak wordt een paar gedraaide overlays (setOverlayRotation); grote vlakken
+-- worden in tegels geknipt zodat elke tegel op minder dan 0,3 pixel na recht is. Afbeeldingen krijgen per hoek de
+-- exacte texturecoördinaat. Overgenomen van LoadAssist (createCanvas). Geeft nil als het scherm niet in beeld is.
+-- =====================================================================================================================
+local CORNERS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
+local TOLERANCE = 0.3 -- pixels
+
+-- flat = { x, y, w, h } in pixels op het beeld (linksonder, y omhoog): een plat vak zonder schermvlak (het menu)
+function Screen.createCanvas(frame, brightness, flat)
+    local W, H = g_screenWidth, g_screenHeight
+    local cw, ch, x0, y0, x1, y1, x2, y2, x3, y3
+    if flat ~= nil then
+        cw, ch = flat.w, flat.h
+        x0, y0, x1, y1, x2, y2, x3, y3 = flat.x, flat.y, flat.x + cw, flat.y, flat.x + cw, flat.y + ch, flat.x, flat.y + ch
+    else
+        cw, ch = frame.meshW, frame.meshH
+        local function projectPx(u, v)
+            local wx, wy, wz = localToWorld(frame.node, frame.cx + u * frame.rx + v * frame.ux, frame.cy + u * frame.ry + v * frame.uy,
+                                            frame.cz + u * frame.rz + v * frame.uz)
+            local sx, sy, sz = project(wx, wy, wz)
+            if sx == nil or sz == nil or sz <= 0 or sz >= 1 then
+                return nil
+            end
+            return sx * W, sy * H
+        end
+        x0, y0 = projectPx(-cw * 0.5, -ch * 0.5)
+        x1, y1 = projectPx(cw * 0.5, -ch * 0.5)
+        x2, y2 = projectPx(cw * 0.5, ch * 0.5)
+        x3, y3 = projectPx(-cw * 0.5, ch * 0.5)
+        if x0 == nil or x1 == nil or x2 == nil or x3 == nil then
+            return nil
+        end
+    end
+    local minX, maxX = math.min(x0, x1, x2, x3), math.max(x0, x1, x2, x3)
+    local minY, maxY = math.min(y0, y1, y2, y3), math.max(y0, y1, y2, y3)
+    if maxX < 0 or minX > W or maxY < 0 or minY > H or math.max(maxX - minX, maxY - minY) < 24 then
+        return nil -- buiten beeld, of te klein om iets te lezen
+    end
+
+    -- Homografie van het eenheidsvierkant (s, t) naar de vier hoeken (Heckbert); s = (u + cw/2) / cw, t = (v + ch/2) / ch
+    local sumX, sumY = x0 - x1 + x2 - x3, y0 - y1 + y2 - y3
+    local dx1, dx2, dy1, dy2 = x1 - x2, x3 - x2, y1 - y2, y3 - y2
+    local den = dx1 * dy2 - dx2 * dy1
+    if math.abs(den) < 0.000001 then
+        return nil
+    end
+    local hg = (sumX * dy2 - sumY * dx2) / den
+    local hh = (dx1 * sumY - dy1 * sumX) / den
+    local ha, hb, hc = x1 - x0 + hg * x1, x3 - x0 + hh * x3, x0
+    local hd, he, hf = y1 - y0 + hg * y1, y3 - y0 + hh * y3, y0
+    local invW, invH = 1 / cw, 1 / ch
+    local function toPx(u, v)
+        local s, t = (u + cw * 0.5) * invW, (v + ch * 0.5) * invH
+        local q = hg * s + hh * t + 1
+        return (ha * s + hb * t + hc) / q, (hd * s + he * t + hf) / q
+    end
+
+    local rotated = {}
+
+    -- Texturecoördinaten van de huidige tegel: punt op het beeld -> (s, t) via de omgekeerde (affiene) afbeelding
+    local tCx, tCy, tAx, tAy, tBx, tBy, tDet, tS0, tS1, tT0, tT1 = 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1
+    local hasTex = false
+    local function texAt(px, py)
+        local dx, dy = px - tCx, py - tCy
+        local a = (dx * tBy - dy * tBx) / tDet
+        local b = (tAx * dy - tAy * dx) / tDet
+        return tS0 + (a + 0.5) * (tS1 - tS0), tT0 + (b + 0.5) * (tT1 - tT0)
+    end
+
+    -- Eén rechthoek op het beeld: midden (cx, cy), richting (ex, ey), lengte L langs die richting en dikte T (pixels).
+    -- setOverlayRotation draait tegen de klok in om het opgegeven punt (hier het midden).
+    local function rectPx(ovl, cx, cy, ex, ey, L, T)
+        local pw, ph = L / W, T / H
+        if hasTex then
+            -- hoeken: linksonder, linksboven, rechtsonder, rechtsboven (na het draaien)
+            local hx, hy = ex * L * 0.5, ey * L * 0.5
+            local vx, vy = -ey * T * 0.5, ex * T * 0.5
+            local s1, t1 = texAt(cx - hx - vx, cy - hy - vy)
+            local s2, t2 = texAt(cx - hx + vx, cy - hy + vy)
+            local s3, t3 = texAt(cx + hx - vx, cy + hy - vy)
+            local s4, t4 = texAt(cx + hx + vx, cy + hy + vy)
+            setOverlayUVs(ovl, s1, t1, s2, t2, s3, t3, s4, t4)
+        end
+        setOverlayRotation(ovl, math.atan2(ey, ex), pw * 0.5, ph * 0.5)
+        rotated[ovl] = true
+        renderOverlay(ovl, cx / W - pw * 0.5, cy / H - ph * 0.5, pw, ph)
+    end
+
+    -- Een parallellogram met midden C en zijden A en B (pixels), gedraaid langs de langste zijde. Loopt het scheef, dan
+    -- in stroken: bij een echte rand (edgeA / edgeB) verspringen die hooguit 0,75 pixel; bij letters (texSafe) mag een
+    -- strook hooguit dat deel van het lettervak buiten het vlak laten zien, anders komt er een stukje buurletter mee.
+    -- Een dekkende tegel binnen een groot vlak wordt zoveel langer dat hij zijn schuine kanten helemaal dekt; de buurtegel
+    -- tekent daar dezelfde inhoud, en zonder dat bleven er driehoekjes open naast de stroken van de randtegels.
+    local function para(ovl, Cx, Cy, Ax, Ay, Bx, By, edgeA, edgeB, opaque, texSafe)
+        local la2, lb2 = Ax * Ax + Ay * Ay, Bx * Bx + By * By
+        if la2 < 0.09 or lb2 < 0.09 then
+            return -- kleiner dan een derde pixel
+        end
+        local Lx, Ly, Sx, Sy, edge = Ax, Ay, Bx, By, edgeA
+        if lb2 > la2 then
+            Lx, Ly, Sx, Sy, edge = Bx, By, Ax, Ay, edgeB
+        end
+        local lenL = math.sqrt(Lx * Lx + Ly * Ly)
+        local ex, ey = Lx / lenL, Ly / lenL
+        local sPar = Sx * ex + Sy * ey            -- deel van S langs L (= scheefheid)
+        local thick = math.abs(Sx * ey - Sy * ex) -- deel van S loodrecht op L (= echte dikte)
+        if thick < 0.3 then
+            return
+        end
+        local m = 1
+        if texSafe ~= nil then
+            m = math.ceil(math.abs(sPar) / (2 * texSafe * lenL))
+        elseif edge then
+            m = math.ceil(math.abs(sPar) / 0.75)
+        end
+        m = math.clamp(m, 1, 200)
+        local T = thick / m + ((m > 1 and opaque) and 0.2 or 0)
+        if m == 1 and opaque and not edge and texSafe == nil then
+            lenL = lenL + math.abs(sPar)
+        end
+        for j = 0, m - 1 do
+            local f = (j + 0.5) / m - 0.5
+            rectPx(ovl, Cx + f * Sx, Cy + f * Sy, ex, ey, lenL, T)
+        end
+    end
+
+    -- Een rechthoek op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot. tex = {s0, t0, s1, t1}:
+    -- de texture van linksonder tot rechtsboven (in de eigen stand van de rechthoek), of nil voor een effen vlak.
+    -- soft = een letter (rond de letter is de afbeelding leeg en er liggen andere letters naast).
+    local function item(ovl, u, v, w, h, rot, tex, soft, opaque)
+        local c, s = math.cos(rot or 0), math.sin(rot or 0)
+        local e1u, e1v = w * c, w * s
+        local e2u, e2v = -h * s, h * c
+        local n = 1
+        local cx, cy = toPx(u, v)
+        local ax1, ay1 = toPx(u + e1u * 0.5, v + e1v * 0.5)
+        local ax0, ay0 = toPx(u - e1u * 0.5, v - e1v * 0.5)
+        local bx1, by1 = toPx(u + e2u * 0.5, v + e2v * 0.5)
+        local bx0, by0 = toPx(u - e2u * 0.5, v - e2v * 0.5)
+        local Ax, Ay, Bx, By = (ax1 - ax0) * 0.5, (ay1 - ay0) * 0.5, (bx1 - bx0) * 0.5, (by1 - by0) * 0.5
+        local err = 0
+        for _, k in ipairs(CORNERS) do
+            local qx, qy = toPx(u + (k[1] * e1u + k[2] * e2u) * 0.5, v + (k[1] * e1v + k[2] * e2v) * 0.5)
+            local ex, ey = qx - (cx + k[1] * Ax + k[2] * Bx), qy - (cy + k[1] * Ay + k[2] * By)
+            err = math.max(err, math.sqrt(ex * ex + ey * ey))
+        end
+        if err > TOLERANCE then
+            n = math.min(10, math.ceil(math.sqrt(err / TOLERANCE)))
+        end
+        hasTex = tex ~= nil
+        -- Buiten het venster van een letter is minstens 2% leeg: boven de rand van het vakje, onder het stukje rand
+        -- dat over is plus de lege bovenkant van het vakje eronder
+        local texSafe = (soft and hasTex) and 0.02 * n or nil
+        local grow = n > 1 and 0.35 or 0                     -- tegels een fractie laten overlappen tegen naadjes
+        local h1u, h1v, h2u, h2v = e1u * 0.5 / n, e1v * 0.5 / n, e2u * 0.5 / n, e2v * 0.5 / n
+        for i = 0, n - 1 do
+            for j = 0, n - 1 do
+                local fa, fb = (i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5
+                local tu, tv = u + fa * e1u + fb * e2u, v + fa * e1v + fb * e2v
+                local Cx, Cy = toPx(tu, tv)
+                local px1, py1 = toPx(tu + h1u, tv + h1v)
+                local px0, py0 = toPx(tu - h1u, tv - h1v)
+                local qx1, qy1 = toPx(tu + h2u, tv + h2v)
+                local qx0, qy0 = toPx(tu - h2u, tv - h2v)
+                local TAx, TAy, TBx, TBy = px1 - px0, py1 - py0, qx1 - qx0, qy1 - qy0
+                local ok = true
+                if hasTex then
+                    tCx, tCy, tAx, tAy, tBx, tBy = Cx, Cy, TAx, TAy, TBx, TBy
+                    tDet = TAx * TBy - TAy * TBx
+                    ok = math.abs(tDet) > 0.000001
+                    tS0 = tex[1] + (i / n) * (tex[3] - tex[1])
+                    tS1 = tex[1] + ((i + 1) / n) * (tex[3] - tex[1])
+                    tT0 = tex[2] + (j / n) * (tex[4] - tex[2])
+                    tT1 = tex[2] + ((j + 1) / n) * (tex[4] - tex[2])
+                end
+                if ok then
+                    if grow > 0 then
+                        local la, lb = math.sqrt(TAx * TAx + TAy * TAy), math.sqrt(TBx * TBx + TBy * TBy)
+                        if la > 0 and lb > 0 then
+                            TAx, TAy = TAx * (1 + 2 * grow / la), TAy * (1 + 2 * grow / la)
+                            TBx, TBy = TBx * (1 + 2 * grow / lb), TBy * (1 + 2 * grow / lb)
+                        end
+                    end
+                    para(ovl, Cx, Cy, TAx, TAy, TBx, TBy, i == 0 or i == n - 1, j == 0 or j == n - 1, opaque, texSafe)
+                end
+            end
+        end
+        hasTex = false
+    end
+
+    brightness = brightness or 1
+    local function light(x)
+        return math.min(x * brightness, 1)
+    end
+    local pixel = Screen.getPixel()
+    local bx, by = toPx(0, -ch * 0.5)
+    local tx, ty = toPx(0, ch * 0.5)
+    -- pixelHeight = de hoogte van het scherm op het beeld, voor de keuze van de lettergrootte en de dunste lijn
+    local cv = { width = cw, height = ch, pixelHeight = math.sqrt((tx - bx) ^ 2 + (ty - by) ^ 2) }
+
+    -- Een rechthoek in kleur { r, g, b, a } op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot.
+    -- Zonder ovl een effen vlak; met ovl en tex = { s0, t0, s1, t1 } dat stuk van de afbeelding (een vorm of een letter).
+    function cv.draw(color, u, v, w, h, rot, ovl, tex)
+        local a = color[4] or 1
+        ovl = ovl or pixel
+        if ovl == nil or a <= 0 then
+            return
+        end
+        setOverlayColor(ovl, light(color[1]), light(color[2]), light(color[3]), a)
+        item(ovl, u, v, w, h, rot or 0, tex, tex ~= nil, tex == nil and a >= 1)
+    end
+
+    -- Draaiing staat per overlay; terugzetten zodat een volgend gebruik weer recht begint
+    function cv.finish()
+        for ovl, _ in pairs(rotated) do
+            setOverlayRotation(ovl, 0, 0, 0)
+        end
+    end
+
+    return cv
+end
+
+-- =====================================================================================================================
+-- TEKENGEREEDSCHAP: alles in pixels van het voorbeeldscherm (linksboven = 0 0, y naar beneden)
+-- =====================================================================================================================
+local function clipEdge(p, q, t0, t1)
+    if p == 0 then
+        return q >= 0, t0, t1
+    end
+    local t = q / p
+    if p < 0 then
+        if t > t1 then
+            return false, t0, t1
+        end
+        return true, math.max(t0, t), t1
+    end
+    if t < t0 then
+        return false, t0, t1
+    end
+    return true, t0, math.min(t1, t)
+end
+
+-- Het stuk van het lijnstuk (xa, ya)-(xb, yb) binnen het vak (x0, y0)-(x1, y1), of nil als het er helemaal buiten valt
+-- (Liang-Barsky). De overlays kennen geen uitsnede, dus elke lijn in een aanzicht wordt zo op zijn vak afgeknipt.
+function Screen.clip(xa, ya, xb, yb, x0, y0, x1, y1)
+    local dx, dy = xb - xa, yb - ya
+    local ok, t0, t1 = clipEdge(-dx, xa - x0, 0, 1)
+    if ok then
+        ok, t0, t1 = clipEdge(dx, x1 - xa, t0, t1)
+    end
+    if ok then
+        ok, t0, t1 = clipEdge(-dy, ya - y0, t0, t1)
+    end
+    if ok then
+        ok, t0, t1 = clipEdge(dy, y1 - ya, t0, t1)
+    end
+    if not ok then
+        return nil
+    end
+    return xa + t0 * dx, ya + t0 * dy, xa + t1 * dx, ya + t1 * dy
+end
+
+-- Het deel van de bolle veelhoek pts = { x1, y1, x2, y2, ... } binnen het vak (x0, y0)-(x1, y1) (Sutherland-Hodgman)
+function Screen.clipPoly(pts, x0, y0, x1, y1)
+    for _, e in ipairs({ { 1, x0, 1 }, { 1, x1, -1 }, { 0, y0, 1 }, { 0, y1, -1 } }) do
+        local off, bound, sign = e[1], e[2], e[3] -- off 1: de x (op 2i - 1), off 0: de y (op 2i); sign: welke kant blijft
+        local out, n = {}, #pts / 2
+        for i = 1, n do
+            local j = i % n + 1
+            local a, b = pts[2 * i - off], pts[2 * j - off]
+            local ain, bin = (a - bound) * sign >= 0, (b - bound) * sign >= 0
+            if ain then
+                out[#out + 1] = pts[2 * i - 1]
+                out[#out + 1] = pts[2 * i]
+            end
+            if ain ~= bin then
+                local f = (bound - a) / (b - a)
+                out[#out + 1] = pts[2 * i - 1] + (pts[2 * j - 1] - pts[2 * i - 1]) * f
+                out[#out + 1] = pts[2 * i] + (pts[2 * j] - pts[2 * i]) * f
+            end
+        end
+        pts = out
+        if #pts < 6 then
+            return pts
+        end
+    end
+    return pts
+end
+
+-- De elleboog van een arm van twee delen (55% en 45%) tussen het draaipunt (px, py) en de punt (tx, ty), boven de
+-- rechte lijn ertussen. De echte maten van giek en lepelsteel zijn niet bekend; zo knikt de arm op het scherm wel mee.
+-- arm: giek en steel samen minstens zo lang (standaard drie kwart van REACH).
+function Screen.elbow(px, py, tx, ty, arm)
+    local dx, dy = tx - px, ty - py
+    local d = math.max(math.sqrt(dx * dx + dy * dy), 0.01)
+    local total = math.max(d * 1.05, arm or Screen.REACH * 0.75)
+    local l1, l2 = total * 0.55, total * 0.45
+    local a = math.min((l1 * l1 - l2 * l2 + d * d) / (2 * d), l1)
+    local h = math.sqrt(math.max(l1 * l1 - a * a, 0))
+    local nx, ny = -dy / d, dx / d
+    if ny < 0 then
+        nx, ny = -nx, -ny
+    end
+    return px + dx / d * a + nx * h, py + dy / d * a + ny * h
+end
+
+-- Zelfcontrole van het knippen en de elleboog (zuiver rekenwerk; een fout hier stopt het laden met een duidelijke regel)
+do
+    local a, b, c, d = Screen.clip(-5, 5, 15, 5, 0, 0, 10, 10)
+    assert(a == 0 and b == 5 and c == 10 and d == 5, "Earthworks: Screen.clip knipt een lijn door het vak verkeerd af")
+    assert(Screen.clip(-5, -5, -1, 20, 0, 0, 10, 10) == nil, "Earthworks: Screen.clip laat een lijn buiten het vak door")
+    local ex, ey = Screen.elbow(0, 0, 5, 0)
+    local l1 = Screen.REACH * 0.75 * 0.55
+    assert(ey > 0 and math.abs(math.sqrt(ex * ex + ey * ey) - l1) < 0.0001, "Earthworks: Screen.elbow klopt niet")
+    local p = Screen.clipPoly({ -5, -5, 5, -5, 5, 5, -5, 5 }, 0, 0, 10, 10)
+    assert(#p == 8 and math.min(p[1], p[3], p[5], p[7]) == 0 and math.max(p[2], p[4], p[6], p[8]) == 5, "Earthworks: Screen.clipPoly knipt verkeerd")
+end
+
+-- Het tekengereedschap voor één beeld. Maten in pixels van het voorbeeldscherm; rot in radialen, tegen de klok in.
+function Screen.createPen(cv)
+    -- Het beeld vult het hele glas: heeft dat niet precies 571 : 365, dan rekt het beeld mee (geen zwarte randen)
+    local sx, sy = cv.width / Screen.REF_W, cv.height / Screen.REF_H
+    local ox, oy = cv.width * 0.5, cv.height * 0.5
+    local scale = cv.pixelHeight / cv.height * sy -- pixels op het beeld per pixel van het voorbeeldscherm
+    local hair = 1.2 / math.max(scale, 0.01)    -- een dunnere lijn valt weg
+    local shapes = Screen.getImage(Screen.MOD_DIR .. Screen.SHAPE_FILE)
+    local g = {}
+
+    -- Rechthoek om het midden (cx, cy); met shape (DISC, TRIANGLE of ROUNDED) die vorm in plaats van een effen vlak
+    function g.box(cx, cy, w, h, color, rot, shape)
+        local tex = (shape ~= nil and shapes ~= nil) and SHAPES[shape] or nil
+        cv.draw(color, cx * sx - ox, oy - cy * sy, w * sx, h * sy, rot, tex ~= nil and shapes or nil, tex)
+    end
+
+    -- Rechthoek vanaf linksboven (x, y)
+    function g.rect(x, y, w, h, color)
+        g.box(x + w * 0.5, y + h * 0.5, w, h, color)
+    end
+
+    -- Lijn van dikte t; een halve dikte langer aan elk eind, zodat een geknikte lijn dicht blijft
+    function g.line(xa, ya, xb, yb, t, color)
+        t = math.max(t, hair)
+        local du, dv = (xb - xa) * sx, (ya - yb) * sy
+        cv.draw(color, (xa + xb) * 0.5 * sx - ox, oy - (ya + yb) * 0.5 * sy,
+                math.sqrt(du * du + dv * dv) + t * sy, t * sy, math.atan2(dv, du))
+    end
+
+    -- Gevulde bolle veelhoek pts = { x1, y1, x2, y2, ... }; met v alleen het deel binnen dat vak. Getekend als stroken
+    -- langs de langste zijde, zo dun dat de schuine randen hooguit een paar tiende pixel verspringen.
+    local pxu = cv.pixelHeight / cv.height -- pixels op het beeld per eenheid van het tekenvlak
+    function g.poly(pts, color, v)
+        if v ~= nil then
+            pts = Screen.clipPoly(pts, v.x, v.y, v.x + v.w, v.y + v.h)
+        end
+        local n = #pts / 2
+        if n < 3 then
+            return
+        end
+        local u, w = {}, {}
+        for i = 1, n do -- naar het tekenvlak (midden = 0 0, y omhoog)
+            u[i], w[i] = pts[2 * i - 1] * sx - ox, oy - pts[2 * i] * sy
+        end
+        local ex, ey, best = 1, 0, 0
+        for i = 1, n do
+            local j = i % n + 1
+            local du, dv = u[j] - u[i], w[j] - w[i]
+            if du * du + dv * dv > best then
+                best, ex, ey = du * du + dv * dv, du, dv
+            end
+        end
+        if best <= 0 then
+            return
+        end
+        best = math.sqrt(best)
+        ex, ey = ex / best, ey / best
+        local s, t, t0, t1 = {}, {}, math.huge, -math.huge -- s langs de langste zijde, t loodrecht erop
+        for i = 1, n do
+            s[i], t[i] = u[i] * ex + w[i] * ey, w[i] * ex - u[i] * ey
+            t0, t1 = math.min(t0, t[i]), math.max(t1, t[i])
+        end
+        local H, slope = t1 - t0, 0
+        if H * pxu < 0.3 then
+            return
+        end
+        for i = 1, n do
+            local j = i % n + 1
+            local dt = math.abs(t[j] - t[i])
+            if dt > 1e-9 then
+                slope = math.max(slope, math.abs(s[j] - s[i]) / dt)
+            end
+        end
+        local m = math.clamp(math.ceil(H * pxu * slope / 0.75), 1, math.clamp(math.floor(H * pxu), 1, 100))
+        local T = H / m
+        for k = 0, m - 1 do
+            local tc, lo, hi = t0 + (k + 0.5) * T, math.huge, -math.huge
+            for i = 1, n do
+                local j = i % n + 1
+                if t[i] ~= t[j] and (t[i] - tc) * (t[j] - tc) <= 0 then
+                    local sc = s[i] + (s[j] - s[i]) * (tc - t[i]) / (t[j] - t[i])
+                    lo, hi = math.min(lo, sc), math.max(hi, sc)
+                end
+            end
+            if hi > lo then -- terug: s langs (ex, ey), t langs (-ey, ex)
+                local sm = (lo + hi) * 0.5
+                cv.draw(color, sm * ex - tc * ey, sm * ey + tc * ex, hi - lo, T + (m > 1 and 1 / pxu or 0), math.atan2(ey, ex))
+            end
+        end
+    end
+
+    -- Lijn binnen het vak v
+    function g.vline(v, xa, ya, xb, yb, t, color)
+        local a, b, c, d = Screen.clip(xa, ya, xb, yb, v.x, v.y, v.x + v.w, v.y + v.h)
+        if a ~= nil then
+            g.line(a, b, c, d, t, color)
+        end
+    end
+
+    -- Lijn door n + 1 punten binnen het vak v: at(i) geeft het punt (x, y), of nil: daar is de lijn onderbroken
+    function g.curve(v, n, at, t, color)
+        local px, py = nil, nil
+        for i = 0, n do
+            local x, y = at(i)
+            if x ~= nil and px ~= nil then
+                g.vline(v, px, py, x, y, t, color)
+            end
+            px, py = x, y
+        end
+    end
+
+    -- Stippelcirkel binnen het vak v
+    function g.circle(v, cx, cy, r, dashes, t, color)
+        for i = 0, dashes - 1 do
+            local a0 = i / dashes * 2 * math.pi
+            local a1 = a0 + math.pi / dashes
+            g.vline(v, cx + math.cos(a0) * r, cy + math.sin(a0) * r, cx + math.cos(a1) * r, cy + math.sin(a1) * r, t, color)
+        end
+    end
+
+    -- Tekst op de schrijflijn (x, y). cap = hoogte van de hoofdletters, align = 0 links, 0.5 midden, 1 rechts,
+    -- maxW = de tekst breekt af voor hij breder wordt. Tekens die EarthAssist niet heeft, vallen weg. Geeft de breedte.
+    function g.text(str, x, y, cap, color, bold, align, maxW)
+        local font = Screen.loadFont(bold and "bold" or "regular")
+        if font == nil then
+            return 0
+        end
+        local glyphs, setCap = Screen.pickGlyphs(font, cap * scale)
+        local k = cap / setCap
+        local list, width = {}, 0
+        for _, cp in ipairs(Screen.codepoints(Screen.tr(str))) do
+            local gl = glyphs[cp]
+            if gl ~= nil then
+                if maxW ~= nil and width + gl.adv * k > maxW then
+                    break
+                end
+                list[#list + 1] = gl
+                width = width + gl.adv * k
+            end
+        end
+        local pen = x - width * (align or 0)
+        for _, gl in ipairs(list) do
+            if gl.w > 0 then
+                local w, h = gl.w * k, gl.h * k
+                cv.draw(color, (pen + gl.ox * k + w * 0.5) * sx - ox, oy - (y - gl.bottom * k - h * 0.5) * sy,
+                        w * sx, h * sy, 0, font.overlay, gl.tex)
+            end
+            pen = pen + gl.adv * k
+        end
+        return width
+    end
+
+    return g
+end
+
+-- =====================================================================================================================
+-- TEKENEN
+-- =====================================================================================================================
+-- Tekent het werkscherm van dit voertuig over het schermvlak, als de speler het vanuit de cabine ziet
+function Screen.draw(vehicle)
+    local spec = vehicle.spec_earthworks
+    local cfg = spec.screen
+    if g_gui ~= nil and g_gui:getIsGuiVisible() then
+        return
+    end
+    local s = Screen.getState(vehicle)
+    Screen.listen(s)
+    if not cfg.enabled or project == nil or renderOverlay == nil or setOverlayRotation == nil then
+        return
+    end
+    local camera = vehicle.spec_enterable ~= nil and vehicle.spec_enterable.activeCamera or nil
+    if camera ~= nil and camera.isInside == false then
+        return -- van buitenaf zou de laag over het beeld liggen; dan het 3D-scherm
+    end
+    if not cfg.frameDone then
+        Screen.computeFrame(vehicle)
+    end
+    if cfg.frame == nil or not exists(cfg.frame.node) or Screen.getPixel() == nil then
+        return
+    end
+    local cv = Screen.createCanvas(cfg.frame, cfg.brightness)
+    if cv == nil then
+        return
+    end
+    cv.draw(C.black, 0, 0, cv.width, cv.height, 0) -- het hele glas, ook naast het beeld
+    Screen.paint(Screen.createPen(cv), s)
+    if cfg.debug then -- de rand van het schermvlak (het glas), om het af te stellen
+        local w, h = cv.width, cv.height
+        local t = 2 * h / Screen.REF_H
+        cv.draw(C.debug, 0, (h - t) * 0.5, w, t, 0)
+        cv.draw(C.debug, 0, (t - h) * 0.5, w, t, 0)
+        cv.draw(C.debug, (t - w) * 0.5, 0, t, h, 0)
+        cv.draw(C.debug, (w - t) * 0.5, 0, t, h, 0)
+    end
+    cv.finish()
+end
+
+-- =====================================================================================================================
+-- KRAANMODEL: één model voor het zij-, boven- en 3D-aanzicht, per soort machine (machine="..." in de tag). Elk deel is
+-- een doorsnede (langs, hoogte in m, vanaf het terrein onder het midden) die over de breedte van zij0 tot zij1 loopt
+-- (+ = rechts). Frames: "track" = het onderstel (vooruit van het voertuig), "house" = de bovenwagen (draait mee naar de
+-- bak), "front" = de voorwagen van een knikmachine (van het knikpunt naar de bak). De arm en de bak worden per beeld uit
+-- de snijkant berekend. De delen raken elkaar wel maar overlappen niet, zodat het sorteren klopt.
+-- =====================================================================================================================
+-- Een wiel van opzij: een achthoek om (a, r) met straal r
+local function wheel(a, r)
+    local p = {}
+    for i = 0, 7 do
+        local t = (i + 0.5) / 8 * 2 * math.pi
+        p[#p + 1], p[#p + 2] = a + math.cos(t) * r, r + math.sin(t) * r
+    end
+    return p
+end
+
+-- Dezelfde delen, dh m hoger
+local function raised(parts, dh)
+    local out = {}
+    for _, p in ipairs(parts) do
+        local poly = {}
+        for i = 1, #p[2], 2 do
+            poly[i], poly[i + 1] = p[2][i], p[2][i + 1] + dh
+        end
+        out[#out + 1] = { p[1], poly, p[3], p[4], p[5] }
+    end
+    return out
+end
+
+local function concat(...)
+    local out = {}
+    for _, list in ipairs({ ... }) do
+        for _, p in ipairs(list) do
+            out[#out + 1] = p
+        end
+    end
+    return out
+end
+
+-- De bovenwagen van een graafmachine van 30 ton, met de vloer op 0,95 m (op rupsen)
+local HOUSE = {
+    { "house", { -2.2, 0.95, 1.5, 0.95, 1.5, 1.25, -2.2, 1.25 }, -1.45, 1.45, "machineDark" },             -- vloer
+    { "house", { -2.2, 1.25, 0.2, 1.25, 0.2, 2.3, -2.2, 2.3 }, -0.35, 1.45, "machine" },                   -- motorkap
+    { "house", { -2.95, 0.95, -2.2, 0.95, -2.2, 2.45, -2.75, 2.45, -2.95, 2.2 }, -1.45, 1.45, "machine" }, -- contragewicht
+    { "house", { -0.2, 1.25, 1.5, 1.25, 1.55, 1.9, -0.2, 1.9 }, -1.45, -0.45, "machine" },                 -- cabine onder
+    { "house", { -0.2, 1.9, 1.55, 1.9, 1.35, 3.05, -0.2, 3.05 }, -1.45, -0.45, "glass" },                  -- ramen
+    { "house", { -0.3, 3.05, 1.4, 3.05, 1.4, 3.2, -0.3, 3.2 }, -1.5, -0.4, "machine" },                    -- dak
+}
+local TRACK = { -2.05, 0, 2.05, 0, 2.45, 0.45, 2.05, 0.95, -2.05, 0.95, -2.45, 0.45 }
+local WHEEL_EX = { wheel(-1.35, 0.55), wheel(1.35, 0.55) }
+-- De achterwagen van een wiellader (met de cabine), vanaf het midden van het voertuig; het knikpunt ligt op 0,4 m
+local LOADER_REAR = {
+    { "track", { -3.3, 0.55, 0.35, 0.55, 0.35, 1.45, -3.3, 1.45 }, -0.95, 0.95, "machineDark" },            -- achterwagen
+    { "track", { -3.6, 1.45, -1.0, 1.45, -1.0, 2.35, -3.3, 2.45, -3.6, 2.1 }, -0.9, 0.9, "machine" },        -- motorkap
+    { "track", { -3.75, 0.6, -3.3, 0.6, -3.3, 1.5, -3.75, 1.4 }, -1.1, 1.1, "machineDark" },                  -- contragewicht
+    { "track", { -1.0, 1.45, 0.3, 1.45, 0.3, 2.0, -1.0, 2.0 }, -0.85, 0.85, "machine" },                      -- cabine onder
+    { "track", { -1.0, 2.0, 0.3, 2.0, 0.2, 3.25, -0.9, 3.25 }, -0.85, 0.85, "glass" },                        -- ramen
+    { "track", { -1.05, 3.25, 0.35, 3.25, 0.35, 3.4, -1.05, 3.4 }, -0.9, 0.9, "machine" },                    -- dak
+    { "track", wheel(-1.85, 0.8), -1.4, -1.0, "trackDark" }, { "track", wheel(-1.85, 0.8), 1.0, 1.4, "trackDark" },
+}
+-- De voorwagen, vanaf het knikpunt
+local LOADER_FRONT = {
+    { "front", { 0, 0.55, 2.3, 0.55, 2.3, 1.5, 0, 1.5 }, -0.7, 0.7, "machineDark" },                          -- voorwagen
+    { "front", { 0.5, 1.5, 1.1, 1.5, 1.1, 2.4, 0.5, 2.4 }, -0.6, 0.6, "machine" },                            -- toren voor de hefarmen
+    { "front", wheel(1.6, 0.8), -1.4, -1.0, "trackDark" }, { "front", wheel(1.6, 0.8), 1.0, 1.4, "trackDark" },
+}
+-- parts: de vaste delen. boom: het draaipunt van de giek (langs, hoogte) op de bovenwagen. joint: het knikpunt (m voor het
+-- midden) en lift: het draaipunt van de hefarmen op de voorwagen. bucket, pin: de bak van opzij, u vanaf de snijkant terug
+-- (tegen de tanden in), v haaks daarop; het draaipunt aan de steel of de hefarmen.
+Screen.MODELS = {
+    excavator = {
+        parts = concat({ { "track", TRACK, -1.6, -1.0, "trackDark" }, { "track", TRACK, 1.0, 1.6, "trackDark" },
+            { "track", { -1.0, 0.35, 1.0, 0.35, 1.0, 0.95, -1.0, 0.95 }, -1.0, 1.0, "steel" } }, HOUSE),        -- rupsen, onderwagen
+        boom = { 0.9, 1.9 },
+        bucket = { 0, 0, 0.35, 0.25, 0.8, 0.38, 1.15, 0.3, 1.3, 0.05, 1.2, -0.3, 0.3, -0.12 }, pin = { 1.15, -0.15 },
+    },
+    wheeledExcavator = { -- een mobiele kraan: onderwagen op vier dubbele wielen, de bovenwagen 0,35 m hoger
+        parts = concat({ { "track", { -2.1, 0.75, 2.1, 0.75, 2.1, 1.3, -2.1, 1.3 }, -0.65, 0.65, "steel" },
+            { "track", WHEEL_EX[1], -1.25, -0.7, "trackDark" }, { "track", WHEEL_EX[1], 0.7, 1.25, "trackDark" },
+            { "track", WHEEL_EX[2], -1.25, -0.7, "trackDark" }, { "track", WHEEL_EX[2], 0.7, 1.25, "trackDark" } }, raised(HOUSE, 0.35)),
+        boom = { 0.9, 2.25 },
+        bucket = { 0, 0, 0.35, 0.25, 0.8, 0.38, 1.15, 0.3, 1.3, 0.05, 1.2, -0.3, 0.3, -0.12 }, pin = { 1.15, -0.15 },
+    },
+    wheelLoader = {
+        parts = concat(LOADER_REAR, LOADER_FRONT), joint = 0.4, lift = { 0.8, 2.3 },
+        bucket = { 0, 0, 1.15, -0.05, 1.35, 0.35, 1.25, 1.05, 0.95, 1.25, 0.75, 1.15 }, pin = { 1.2, 0.55 },
+    },
+}
+
+-- Een balk om de lijn (a0, u0)-(a1, u1), half zo dik als h0 aan het begin en h1 aan het eind
+local function beam(a0, u0, a1, u1, h0, h1)
+    local da, du = a1 - a0, u1 - u0
+    local l = math.max(math.sqrt(da * da + du * du), 0.01)
+    local na, nu = -du / l, da / l
+    return { a0 + na * h0, u0 + nu * h0, a1 + na * h1, u1 + nu * h1, a1 - na * h1, u1 - nu * h1, a0 - na * h0, u0 - nu * h0 }
+end
+
+-- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
+-- Eén keer per beeld (s), voor alle aanzichten.
+function Screen.machineFaces(s)
+    if s.faces ~= nil then
+        return s.faces
+    end
+    local M = Screen.MODELS[s.machine] or Screen.MODELS.excavator
+    -- de voorwagen van een knikmachine wijst van het knikpunt naar de bak.
+    -- shortcut: de achterwagen staat zoals de rootNode; is die bij een lader de voorwagen, dan knikt het beeld niet.
+    local front = { x = s.mx + s.fx * (M.joint or 0), z = s.mz + s.fz * (M.joint or 0), dx = s.fx, dz = s.fz }
+    if s.m ~= nil and M.joint ~= nil then
+        local hx, hz = s.m.edge.center[1] - front.x, s.m.edge.center[3] - front.z
+        local l = math.sqrt(hx * hx + hz * hz)
+        if l > 0.5 then
+            front.dx, front.dz = hx / l, hz / l
+        end
+    end
+    local parts = concat(M.parts)
+    if s.m ~= nil then -- de arm in het vlak van de bak: giek, steel en bak, of hefarmen en bak
+        local e = s.m.edge
+        local frame, ox, oz, ax, az = "house", s.mx, s.mz, s.dx, s.dz
+        if M.lift ~= nil then
+            frame, ox, oz, ax, az = "front", front.x, front.z, front.dx, front.dz
+        end
+        local fd, fy = e.forward[1] * ax + e.forward[3] * az, e.forward[2]
+        local fl = math.sqrt(fd * fd + fy * fy)
+        if fl < 0.1 then -- zonder richting: een graafbak wijst omlaag, een laadbak vooruit
+            fd, fy, fl = M.lift ~= nil and 1 or 0, M.lift ~= nil and 0 or -1, 1
+        end
+        fd, fy = fd / fl, fy / fl
+        local ta, tu = (e.center[1] - ox) * ax + (e.center[3] - oz) * az, e.center[2] - s.ground
+        local function bucket(bu, bv)
+            return ta - fd * bu - fy * bv, tu - fy * bu + fd * bv
+        end
+        local poly = {}
+        for i = 1, #M.bucket, 2 do
+            poly[i], poly[i + 1] = bucket(M.bucket[i], M.bucket[i + 1])
+        end
+        local ba, bu = bucket(M.pin[1], M.pin[2])
+        local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
+        if M.lift ~= nil then -- twee hefarmen van de toren naar de bak
+            local pa, pu = M.lift[1], M.lift[2]
+            parts[#parts + 1] = { "front", beam(pa, pu, ba, bu, 0.22, 0.17), -0.8, -0.55, "machine" }
+            parts[#parts + 1] = { "front", beam(pa, pu, ba, bu, 0.22, 0.17), 0.55, 0.8, "machine" }
+        else -- draaipunt, elleboog, steel tot het draaipunt van de bak
+            local pa, pu = M.boom[1], M.boom[2]
+            -- de arm houdt de langste lengte die hij gehad heeft: intrekken knikt hem dan, in plaats van hem te laten krimpen
+            local arm = s.arm or { length = Screen.REACH * 0.75 }
+            arm.length = math.max(arm.length, math.sqrt((ba - pa) ^ 2 + (bu - pu) ^ 2) * 1.05)
+            local ea, eu = Screen.elbow(pa, pu, ba, bu, arm.length)
+            local ka, ku = pa + (ea - pa) * 0.45, pu + (eu - pu) * 0.45 -- de knik in de giek, iets boven de rechte lijn
+            local bl = math.sqrt((ea - pa) ^ 2 + (eu - pu) ^ 2)
+            ka, ku = ka - (eu - pu) / math.max(bl, 0.01) * 0.06 * bl, ku + (ea - pa) / math.max(bl, 0.01) * 0.06 * bl
+            local sl = math.max(math.sqrt((ba - ea) ^ 2 + (bu - eu) ^ 2), 0.01)
+            parts[#parts + 1] = { "house", beam(pa, pu, ka, ku, 0.32, 0.38), -0.35, 0.35, "machine" }
+            parts[#parts + 1] = { "house", beam(ka, ku, ea, eu, 0.38, 0.26), -0.35, 0.35, "machine" }
+            parts[#parts + 1] = { "house", beam(ea - (ba - ea) / sl * 0.6, eu - (bu - eu) / sl * 0.6, ba, bu, 0.24, 0.17), -0.25, 0.25, "machine" }
+        end
+        parts[#parts + 1] = { frame, poly, -hw, hw, "machineDark" }
+    end
+    local faces = {}
+    for _, part in ipairs(parts) do
+        local poly, s0, s1, color = part[2], part[3], part[4], C[part[5]]
+        local ox, oz, ax, az = s.mx, s.mz, s.dx, s.dz
+        if part[1] == "track" then
+            ax, az = s.fx, s.fz
+        elseif part[1] == "front" then
+            ox, oz, ax, az = front.x, front.z, front.dx, front.dz
+        end
+        local rx, rz = -az, ax
+        local function at(i, side)
+            local a, u = poly[2 * i - 1], poly[2 * i]
+            return { ox + ax * a + rx * side, s.ground + u, oz + az * a + rz * side }
+        end
+        local function add(pts, nx, ny, nz)
+            local c = { 0, 0, 0 }
+            for _, p in ipairs(pts) do
+                c[1], c[2], c[3] = c[1] + p[1] / #pts, c[2] + p[2] / #pts, c[3] + p[3] / #pts
+            end
+            faces[#faces + 1] = { pts = pts, n = { nx, ny, nz }, c = c, color = color }
+        end
+        local n, area = #poly / 2, 0
+        local cap0, cap1 = {}, {}
+        for i = 1, n do
+            local j = i % n + 1
+            area = area + poly[2 * i - 1] * poly[2 * j] - poly[2 * j - 1] * poly[2 * i]
+            cap0[i], cap1[i] = at(i, s0), at(i, s1)
+        end
+        add(cap0, -rx, 0, -rz)
+        add(cap1, rx, 0, rz)
+        local o = area > 0 and 1 or -1 -- naar buiten: rechts van de rand als de doorsnede met de klok mee loopt
+        for i = 1, n do
+            local j = i % n + 1
+            local da, du = poly[2 * j - 1] - poly[2 * i - 1], poly[2 * j] - poly[2 * i]
+            local l = math.sqrt(da * da + du * du)
+            if l > 1e-6 then
+                local na, nu = o * du / l, -o * da / l
+                add({ at(i, s0), at(j, s0), at(j, s1), at(i, s1) }, ax * na, nu, az * na)
+            end
+        end
+    end
+    s.faces = faces
+    return faces
+end
+
+-- Tekent de kraan in het vak v. project(p) geeft x, y (pixels van het voorbeeldscherm) en de diepte (groter = verder
+-- weg), of nil achter de camera; toViewer(p) de richting naar de kijker; light de richting naar het licht (lengte 1).
+-- Alleen vlakken naar de kijker toe, van achter naar voor, en hoe meer naar het licht hoe lichter.
+function Screen.drawMachine(g, v, s, project, toViewer, light)
+    local list = {}
+    for _, f in ipairs(Screen.machineFaces(s)) do
+        local tx, ty, tz = toViewer(f.c)
+        if f.n[1] * tx + f.n[2] * ty + f.n[3] * tz > 1e-6 then
+            local pts, depth = {}, 0
+            for i, p in ipairs(f.pts) do
+                local x, y, d = project(p)
+                if x == nil then
+                    pts = nil
+                    break
+                end
+                pts[2 * i - 1], pts[2 * i], depth = x, y, depth + d
+            end
+            if pts ~= nil then
+                list[#list + 1] = { pts = pts, depth = depth / #f.pts, f = f }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.depth > b.depth end)
+    for _, item in ipairs(list) do
+        local n, c = item.f.n, item.f.color
+        local k = 0.5 + 0.5 * math.max(0, n[1] * light[1] + n[2] * light[2] + n[3] * light[3])
+        g.poly(item.pts, { c[1] * k, c[2] * k, c[3] * k, 1 }, v)
+    end
+end
+
+-- Richting naar het licht: vooral van boven, wat van achter (-d) en links (-r) van de giek
+local function lightFrom(s, back, left, up)
+    local x, y, z = -s.dx * back - s.rx * left, up, -s.dz * back - s.rz * left
+    local l = math.sqrt(x * x + y * y + z * z)
+    return { x / l, y / l, z / l }
+end
+
+-- Het werkscherm in pixels van het voorbeeldscherm: op het glas en in het menu precies hetzelfde
+function Screen.paint(g, s)
+    Screen.drawFrame(g, s)
+    Screen.drawLightbar(g, s)
+    for i, v in ipairs(Screen.LAYOUTS[Screen.settings.layout]) do
+        Screen[Screen.VIEW_INFO[Screen.settings.slots[i]][1]](g, s, v)
+    end
+    Screen.drawValues(g, s)
+    if s.overcut and (getTimeSec() * 4) % 2 < 1.3 then -- te diep: een knipperende rode rand om de vakken
+        for _, r in ipairs({ { 35, 77, 483, 3 }, { 35, 307, 483, 3 }, { 35, 77, 3, 233 }, { 515, 77, 3, 233 } }) do
+            g.rect(r[1], r[2], r[3], r[4], C.red)
+        end
+        g.rect(236, 80, 82, 16, C.red)
+        g.text("TE DIEP", 277, 92, 7, C.white, true, 0.5)
+    end
+end
+
+-- Alles wat de aanzichten van de machine moeten weten, één keer per beeld:
+--   m            de meting (Earthworks.measure), of nil zonder herkende bak
+--   mx, mz       het midden van de machine in de wereld; ground = het terrein daar
+--   fx, fz       vooruit van het onderstel
+--   dx, dz       de richting van de giek (van de machine naar de snijkant); rx, rz = rechts daarvan
+--   tip          zo ver ligt het midden van de snijkant van de machine, langs de giek gemeten
+--   terrain      function(x, z): de hoogte van het terrein
+--   designY      function(x, z): de hoogte van het doel (ontwerp + offset), of nil buiten het ontwerp
+--   offset, feet de offset in meter, en true als het spel op mijlen staat (dan toont het scherm voet)
+function Screen.getState(vehicle)
+    local spec = vehicle.spec_earthworks
+    local s = { m = Earthworks.measure(vehicle), offset = spec.offset, feet = g_i18n ~= nil and g_i18n.useMiles == true, tip = 0, machine = spec.machine }
+    local mx, _, mz = getWorldTranslation(vehicle.rootNode)
+    local fx, _, fz = localDirectionToWorld(vehicle.rootNode, 0, 0, 1)
+    local flen = math.sqrt(fx * fx + fz * fz)
+    if flen > 0.01 then
+        fx, fz = fx / flen, fz / flen
+    else
+        fx, fz = 0, 1
+    end
+    s.mx, s.mz, s.fx, s.fz, s.dx, s.dz = mx, mz, fx, fz, fx, fz
+    function s.terrain(x, z)
+        if g_terrainNode == nil or g_terrainNode == 0 then
+            return 0
+        end
+        return getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z)
+    end
+    function s.designY(x, z)
+        local y = (s.m ~= nil and s.m.design ~= nil) and Earthworks.heightAt(s.m.design, x, z) or nil
+        return y ~= nil and y + s.offset or nil
+    end
+    if s.m ~= nil then
+        local ex, ez = s.m.edge.center[1] - mx, s.m.edge.center[3] - mz
+        local len = math.sqrt(ex * ex + ez * ez)
+        if len > 0.5 then -- hangt de bak recht boven het midden, dan blijft de richting die van het onderstel
+            s.dx, s.dz = ex / len, ez / len
+        end
+        s.tip = ex * s.dx + ez * s.dz
+    end
+    -- zo ver moeten de aanzichten reiken: REACH, of verder als de bak verder komt (een long reach). Groeit alleen, zodat
+    -- het beeld niet bij elke beweging verspringt; hooguit 25 m, zodat een rare meting het beeld niet leeg maakt.
+    spec.reach = math.max(spec.reach or Screen.REACH, math.min(s.tip + 1.5, 25))
+    s.reach = spec.reach
+    spec.arm = spec.arm or { length = Screen.REACH * 0.75 } -- de langste arm tot nu toe (machineFaces)
+    s.arm = spec.arm
+    local S = Screen.settings
+    if s.m ~= nil then
+        s.guide = Screen.guide(s.m.cut, S.point)
+        s.overcut = S.overcut and Screen.isOvercut(s.m.cut)
+        s.line = S.line and Earthworks.lineOffset(s.m.edge.center[1], s.m.edge.center[3]) or nil
+    end
+    s.rx, s.rz = -s.dz, s.dx -- rechts van de richting (dx, dz)
+    s.ground = s.terrain(mx, mz)
+    return s
+end
+
+-- De vaste delen: rand, titelbalk, de regel met het ontwerp en de offset, en de knoppen rechts (alleen beeld)
+function Screen.drawFrame(g, s)
+    g.rect(0, 16, 571, 31, C.yellow) -- tot de rand van het glas: geen zwart opzij
+    g.rect(0, 47, 571, 318, C.panel)
+    g.rect(0, 47, 518, 31, C.strip)
+
+    -- statusbalk: de tijd in het spel
+    local env = g_currentMission ~= nil and g_currentMission.environment or nil
+    if env ~= nil and env.currentHour ~= nil then
+        g.text(string.format("%d:%02d", env.currentHour, env.currentMinute or 0), 558, 13, 6, C.white, false, 1)
+    end
+
+    -- titelbalk: merkteken, naam en vier pictogrammen (post, bel, gebruiker, menu)
+    g.box(24, 31.5, 17, 17, C.dark, 0, DISC)
+    g.box(24, 30, 8, 7, C.yellow, math.pi, TRIANGLE)
+    g.text("Trimble Earthworks", 38, 36, 8.5, C.dark, true)
+    g.rect(467, 27, 12, 9, C.dark)
+    g.rect(469, 29, 8, 5, C.yellow)
+    g.box(500, 30, 9, 9, C.dark, 0, DISC)
+    g.rect(495, 31, 10, 5, C.dark)
+    g.box(525, 28, 7, 7, C.dark, 0, DISC)
+    g.box(525, 36, 12, 6, C.dark, 0, ROUNDED)
+    for i = 0, 8 do
+        g.rect(543 + (i % 3) * 4.5, 26 + math.floor(i / 3) * 4.5, 3, 3, C.dark)
+    end
+
+    -- de regel onder de titelbalk: de naam van het ontwerp, de offset en de lagen
+    local shown = s.m ~= nil and s.m.shown or nil
+    local width = g.text(shown ~= nil and tostring(shown.name) or "- - -", 40, 68, 10, C.white, true, 0, 250)
+    s.spots = { name = { 36, 52, width + 25, 24 } } -- de naam: in het menu aan te klikken
+    g.rect(48 + width, 56, 9, 12, C.white)
+    for i = 0, 2 do
+        g.rect(50 + width, 59 + i * 3, 5, 1, C.strip)
+    end
+    local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
+    width = g.text(string.format("%.2f", s.offset * factor), 335, 68, 9.5, C.white, true)
+    g.text(unit, 339 + width, 68, 6.5, C.white, true)
+    s.spots.up, s.spots.down = { 364 + width, 51, 18, 11 }, { 364 + width, 62, 18, 11 } -- de pijlen: in het menu aan te klikken
+    g.rect(366 + width, 62, 14, 1.5, C.white)
+    g.box(373 + width, 57.5, 7, 6, C.white, math.pi, TRIANGLE)
+    g.box(373 + width, 67.5, 7, 6, C.white, 0, TRIANGLE)
+    if s.line ~= nil then -- langs de lijn A-B: zoveel zit de bak links (L) of rechts (R) van de lijn
+        g.text(string.format("%s %.2f %s", Screen.tr("LIJN"), math.abs(s.line) * factor, s.line > 0 and "R" or "L"), 392 + width, 67, 7, C.cyan, true, 0, 490 - 392 - width)
+    end
+    for i = 0, 2 do
+        g.box(500, 58 + i * 4.5, 16 - i * 2, 2, C.white)
+    end
+
+    -- de knoppen rechts: weergave, bericht, bak en instellingen
+    g.box(541, 71, 38, 34, C.button, 0, ROUNDED)
+    g.rect(532, 63, 18, 13, C.white)
+    g.rect(534, 65, 14, 9, C.button)
+    g.box(547, 78, 9, 9, C.white, 0, DISC)
+    g.box(551, 96, 16, 16, C.blue, 0, DISC)
+    for i = -1, 1 do
+        g.box(551 + i * 4, 96, 2.4, 2.4, C.white, 0, DISC)
+    end
+    g.box(541, 200, 38, 44, C.strip, 0, ROUNDED)
+    g.rect(533, 191, 16, 10, C.white)
+    g.box(541, 205, 16, 12, C.white, 0, TRIANGLE)
+    g.box(541, 333, 38, 34, C.button, 0, ROUNDED)
+    g.box(541, 333, 16, 16, C.white, 0, DISC)
+    g.box(541, 333, 6, 6, C.button, 0, DISC)
+end
+
+-- De lichtbalk links: rood erboven als de snijkant te hoog zit, blauw eronder als hij te laag zit, steeds donkerder naar
+-- buiten. In het midden twee pijlen naar elkaar toe, allebei groen op hoogte.
+function Screen.drawLightbar(g, s)
+    local L = Screen.LIGHTBAR
+    local step = L.seg + L.gap
+    local d = s.guide -- het meetpunt uit het menu
+    local off = Screen.offGrade(d)
+    local lit = off ~= nil and math.min(L.n, math.ceil(off / Screen.BAR_STEP)) or 0
+    for i = 1, L.n do
+        local f = 1 - 0.75 * (i - 1) / (L.n - 1) -- lineair licht: het buitenste blokje is ongeveer half zo helder
+        local on = i <= lit
+        local red, blue = C.barOff, C.barOff
+        if on and d > 0 then
+            red = { C.red[1] * f, C.red[2] * f, C.red[3] * f, 1 }
+        elseif on then
+            blue = { C.blue[1] * f, C.blue[2] * f, C.blue[3] * f, 1 }
+        end
+        g.rect(L.x, L.mid - 6 - i * step, L.w, L.seg, red)
+        g.rect(L.x, L.mid + 6 + i * step - L.seg, L.w, L.seg, blue)
+    end
+    local level = off == 0 and C.green or C.barOff
+    g.box(L.x + L.w * 0.5, L.mid - 4, L.w, 7, level, 0, TRIANGLE)      -- wijst omlaag
+    g.box(L.x + L.w * 0.5, L.mid + 4, L.w, 7, level, math.pi, TRIANGLE) -- wijst omhoog
+end
+
+-- Dwarsprofiel: de bak van achteren gezien, met het terrein en het doel onder de snijkant
+function Screen.drawSection(g, s, v)
+    g.rect(v.x, v.y, v.w, v.h, C.sand)
+    if s.m == nil then
+        return
+    end
+    local e = s.m.edge
+    local hx, hz = e.right[1] - e.left[1], e.right[3] - e.left[3]
+    local hl = math.sqrt(hx * hx + hz * hz)
+    if hl < 0.05 then
+        return -- de snijkant staat rechtop
+    end
+    hx, hz = hx / hl, hz / hl
+    local c = e.center
+    local k = math.min(v.w * 0.5, v.h * 0.9) / (math.max(hl, 0.5) * Screen.settings.zooms.section) -- pixels per meter: de bak vult de halve breedte
+    local cx, cy = v.x + v.w * 0.5, v.y + v.h * 0.6
+    local n, span = 16, v.w / k
+    -- punt i van de n + 1 over de breedte van het vak: opzij van het midden (m) en de plek in de wereld
+    local function across(i)
+        local a = (i / n - 0.5) * span
+        return a, c[1] + hx * a, c[3] + hz * a
+    end
+    local function S(a, y)
+        return cx + a * k, cy - (y - c[2]) * k
+    end
+    for i = 0, n - 1 do -- de grond onder het terrein, in kolommen
+        local a, wx, wz = across(i + 0.5)
+        local _, top = S(a, s.terrain(wx, wz))
+        top = math.clamp(top, v.y, v.y + v.h)
+        g.rect(v.x + i * v.w / n, top, v.w / n, v.y + v.h - top, C.ground)
+    end
+    g.curve(v, n, function(i)
+        local a, wx, wz = across(i)
+        return S(a, s.terrain(wx, wz))
+    end, 1, C.line)
+    g.curve(v, n, function(i)
+        local a, wx, wz = across(i)
+        local y = s.designY(wx, wz)
+        if y ~= nil then
+            return S(a, y)
+        end
+        return nil
+    end, 2, C.green)
+    -- de bak: een vlak boven de snijkant, dat meekantelt
+    local lx, ly = S(-hl * 0.5, e.left[2])
+    local rx, ry = S(hl * 0.5, e.right[2])
+    local len = math.sqrt((rx - lx) ^ 2 + (ry - ly) ^ 2)
+    local ux, uy = (ry - ly) / len, -(rx - lx) / len -- loodrecht op de snijkant, omhoog
+    local bh = math.min(0.9 * k, v.h * 0.45)
+    g.box((lx + rx) * 0.5 + ux * bh * 0.5, (ly + ry) * 0.5 + uy * bh * 0.5, len, bh, C.machine, math.atan2(ly - ry, rx - lx))
+    g.vline(v, lx, ly, rx, ry, 2, C.edge)
+end
+
+-- Zijaanzicht: de machine van opzij langs de giek, met het terrein en het doel
+function Screen.drawProfile(g, s, v)
+    g.rect(v.x, v.y, v.w, v.h, C.sandDark)
+    -- zoveel meter in beeld (70% voor de machine), en minstens 9 m hoog; in n stukjes
+    local k0 = math.min(v.w / math.max(15, (s.reach + 0.5) / 0.7), v.h / 9)
+    local k = k0 / Screen.settings.zooms.profile
+    local span, n = v.w / k, 24
+    -- hier staat het midden van de machine op het terrein; zoomen gaat rond de bak, die blijft op zijn plek
+    local bucketUp = s.m ~= nil and s.m.edge.center[2] - s.ground or 0
+    local ox, oy = v.x + v.w * 0.3 - s.tip * (k - k0), v.y + v.h * 0.62 + bucketUp * (k - k0)
+    local function Q(dist, y)
+        return ox + dist * k, oy - (y - s.ground) * k
+    end
+    -- punt i van de n + 1 over de breedte van het vak: de afstand langs de giek en de plek in de wereld
+    local function along(i)
+        local dist = i / n * span - (ox - v.x) / k
+        return dist, s.mx + s.dx * dist, s.mz + s.dz * dist
+    end
+    g.curve(v, n, function(i)
+        local dist, wx, wz = along(i)
+        return Q(dist, s.terrain(wx, wz))
+    end, 1, C.line)
+    g.curve(v, n, function(i)
+        local dist, wx, wz = along(i)
+        local y = s.designY(wx, wz)
+        if y ~= nil then
+            return Q(dist, y)
+        end
+        return nil
+    end, 2, C.green)
+
+    local px, py = Q(0.9, s.ground + 1.9) -- het draaipunt van de giek
+    g.circle(v, px, py, s.reach * k, 36, 1, C.label)
+    -- de kraan van rechts gezien (de giek wijst naar rechts): dichterbij = verder naar rechts op de machine
+    Screen.drawMachine(g, v, s, function(p)
+        local ax, az = p[1] - s.mx, p[3] - s.mz
+        local x, y = Q(ax * s.dx + az * s.dz, p[2])
+        return x, y, -(ax * s.rx + az * s.rz)
+    end, function() return s.rx, 0, s.rz end, lightFrom(s, 0.3, -1, 0.6))
+    if s.m ~= nil then
+        local tx, ty = Q(s.tip, s.m.edge.center[2])
+        if tx > v.x and tx < v.x + v.w and ty > v.y and ty < v.y + v.h then
+            g.box(tx, ty, 4, 4, C.edge, 0, DISC)
+        end
+    end
+end
+
+-- Bovenaanzicht: de machine met de giek omhoog, de ontwerpen als lijnen (het actieve groen) en de cirkel
+function Screen.drawPlan(g, s, v)
+    g.rect(v.x, v.y, v.w, v.h, C.sand)
+    local k0 = math.min(v.w, v.h) * 0.375 / s.reach -- pixels per meter zonder zoom
+    local k = k0 / Screen.settings.zooms.plan
+    local cx, cy = v.x + v.w * 0.5, v.y + v.h * 0.53 + s.tip * (k - k0) -- zoomen rond de bak: die blijft op zijn plek
+    local function P(wx, wz)
+        local ax, az = wx - s.mx, wz - s.mz
+        return cx + (ax * s.rx + az * s.rz) * k, cy - (ax * s.dx + az * s.dz) * k
+    end
+    local function outline(poly, t, color)
+        local n = #poly
+        for i = 1, n do
+            local a, b = poly[i], poly[i % n + 1]
+            local xa, ya = P(a.x, a.z)
+            local xb, yb = P(b.x, b.z)
+            g.vline(v, xa, ya, xb, yb, t, color)
+        end
+    end
+    if Screen.settings.map then -- de kaart: alleen de vakjes in dit vak, gekleurd tegen het doel (grijs buiten het ontwerp)
+        local cell, map = Earthworks.MAP_CELL, Earthworks.getMap()
+        local reach = math.sqrt((v.w * 0.5) ^ 2 + math.max(cy - v.y, v.y + v.h - cy) ^ 2) / k -- tot de verste hoek
+        local size, rot = cell * k + 0.6, math.atan2(s.dx, s.rx) -- de x-as van de wereld op het scherm
+        for ix = math.floor((s.mx - reach) / cell), math.floor((s.mx + reach) / cell) do
+            local row = map[ix]
+            if row ~= nil then
+                for iz = math.floor((s.mz - reach) / cell), math.floor((s.mz + reach) / cell) do
+                    local y = row[iz]
+                    if y ~= nil then
+                        local wx, wz = (ix + 0.5) * cell, (iz + 0.5) * cell
+                        local x, py = P(wx, wz)
+                        if x > v.x + size and x < v.x + v.w - size and py > v.y + size and py < v.y + v.h - size then
+                            local target = s.designY(wx, wz)
+                            local off = target ~= nil and Screen.offGrade(y - target) or nil
+                            local color = off == nil and C.mapGrey or off == 0 and C.mapGreen or y > target and C.mapRed or C.mapBlue
+                            g.box(x, py, size, size, color, rot)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local active = s.m ~= nil and s.m.design or nil
+    for _, d in ipairs(s.m ~= nil and s.m.designs or {}) do
+        if d ~= active then
+            outline(d.outline, 1, C.line)
+            if type(d.bottom) == "table" then
+                outline(d.bottom, 1, C.line)
+            end
+        end
+    end
+    if active ~= nil then -- als laatste, zodat hij boven de andere ligt
+        outline(active.outline, 2, C.green)
+        if type(active.bottom) == "table" then
+            outline(active.bottom, 2, C.green)
+        end
+    end
+    g.circle(v, cx, cy, s.reach * k, 48, 1, C.white)
+    -- de punten A en B, en de lijn ertussen (doorgetrokken als er langs gestuurd wordt)
+    local a, b = Earthworks.points.a, Earthworks.points.b
+    local dist = Earthworks.pointInfo()
+    if dist ~= nil and dist > 0.01 then
+        local ext = Screen.settings.line and 200 / dist or 0
+        local xa, ya = P(a[1] + (a[1] - b[1]) * ext, a[3] + (a[3] - b[3]) * ext)
+        local xb, yb = P(b[1] + (b[1] - a[1]) * ext, b[3] + (b[3] - a[3]) * ext)
+        g.vline(v, xa, ya, xb, yb, 1.5, C.cyan)
+    end
+    for name, p in pairs({ A = a, B = b }) do
+        local x, y = P(p[1], p[3])
+        if x > v.x + 6 and x < v.x + v.w - 6 and y > v.y + 6 and y < v.y + v.h - 6 then
+            g.box(x, y, 9, 9, C.cyan, 0, DISC)
+            g.text(name, x, y + 2.5, 5, C.dark, true, 0.5)
+        end
+    end
+
+    -- de kraan van boven: het onderstel staat zoals het in de wereld staat; de bovenwagen en de giek wijzen omhoog
+    Screen.drawMachine(g, v, s, function(p)
+        local x, y = P(p[1], p[3])
+        return x, y, -p[2]
+    end, function() return 0, 1, 0 end, lightFrom(s, 0.4, 0.5, 1))
+    if s.m ~= nil then
+        local e = s.m.edge
+        local lx, ly = P(e.left[1], e.left[3])
+        local rx, ry = P(e.right[1], e.right[3])
+        g.vline(v, lx, ly, rx, ry, 1.5, C.edge)
+    end
+
+    -- het merkteken linksboven
+    g.box(v.x + 16, v.y + 15, 14, 14, C.red, 0, DISC)
+    g.box(v.x + 16, v.y + 24, 9, 9, C.red, 0, TRIANGLE)
+    g.box(v.x + 16, v.y + 15, 6, 6, C.white, 0, DISC)
+end
+
+-- 3D-aanzicht: van achter en boven de machine langs de giek: het terrein als raster, de ontwerpen (het actieve groen),
+-- de cirkel en de kraan (solide, met de arm geschat zoals in het zijaanzicht) met de snijkant
+function Screen.drawView3d(g, s, v)
+    g.rect(v.x, v.y, v.w, v.h, C.sand)
+    local R = s.reach
+    -- de camera kijkt naar het terrein bijna halverwege de cirkel, van zoveel graden rond de kraan (0 = achter, mee met de
+    -- giek) en zoveel graden erboven; standaard hoog genoeg om over het huis de arm te zien
+    local S = Screen.settings
+    local yaw, tilt, dist = math.rad(S.yaw), math.rad(S.tilt), 1.8 * R * S.zooms.view3d
+    local hx, hz = s.dx * math.cos(yaw) + s.rx * math.sin(yaw), s.dz * math.cos(yaw) + s.rz * math.sin(yaw) -- kijkrichting over de grond
+    local rx, rz = -hz, hx
+    local cp, sp = math.cos(tilt), math.sin(tilt)
+    local ex, ey, ez = s.mx + s.dx * 0.45 * R - hx * dist * cp, s.ground + dist * sp, s.mz + s.dz * 0.45 * R - hz * dist * cp
+    local fx, fy, fz = hx * cp, -sp, hz * cp -- vooruit
+    local ux, uy, uz = hx * sp, cp, hz * sp  -- omhoog (rechts = rx, rz)
+    local focal, NEAR = math.min(v.w, v.h * 1.6) * 0.75, 0.3
+    local cx, cy = v.x + v.w * 0.5, v.y + v.h * 0.45
+
+    -- Lijn tussen twee punten in de wereld; het stuk achter de camera valt weg
+    local function line(a, b, t, color)
+        local ax, ay, az = a[1] - ex, a[2] - ey, a[3] - ez
+        local bx, by, bz = b[1] - ex, b[2] - ey, b[3] - ez
+        local x1, y1, z1 = ax * rx + az * rz, ax * ux + ay * uy + az * uz, ax * fx + ay * fy + az * fz
+        local x2, y2, z2 = bx * rx + bz * rz, bx * ux + by * uy + bz * uz, bx * fx + by * fy + bz * fz
+        if z1 < NEAR and z2 < NEAR then
+            return
+        elseif z1 < NEAR then
+            local f = (NEAR - z1) / (z2 - z1)
+            x1, y1, z1 = x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, NEAR
+        elseif z2 < NEAR then
+            local f = (NEAR - z2) / (z1 - z2)
+            x2, y2, z2 = x2 + (x1 - x2) * f, y2 + (y1 - y2) * f, NEAR
+        end
+        g.vline(v, cx + x1 / z1 * focal, cy - y1 / z1 * focal, cx + x2 / z2 * focal, cy - y2 / z2 * focal, t, color)
+    end
+    -- Een punt op het terrein: zoveel m langs de giek en opzij (+ = rechts) van het midden van de machine
+    local function ground(along, side)
+        local x, z = s.mx + s.dx * along + s.rx * side, s.mz + s.dz * along + s.rz * side
+        return { x, s.terrain(x, z), z }
+    end
+
+    -- het terrein als raster, ook achter de machine: de camera kan rond
+    local N, a0, a1, w = 6, -1.1 * R, 1.4 * R, 1.1 * R
+    for i = 0, N do
+        local side, along = -w + i / N * 2 * w, a0 + i / N * (a1 - a0)
+        local pa, pb = ground(a0, side), ground(along, -w)
+        for j = 1, 2 * N do
+            local qa, qb = ground(a0 + j / (2 * N) * (a1 - a0), side), ground(along, -w + j / (2 * N) * 2 * w)
+            line(pa, qa, 1, C.sandDark)
+            line(pb, qb, 1, C.sandDark)
+            pa, pb = qa, qb
+        end
+    end
+    -- de ontwerpen: op hun eigen hoogte, buiten het ontwerp op het terrein
+    local function outline(d, poly, t, color)
+        local function at(p)
+            local y = Earthworks.heightAt(d, p.x, p.z)
+            return { p.x, y ~= nil and y + s.offset or s.terrain(p.x, p.z), p.z }
+        end
+        for i = 1, #poly do
+            line(at(poly[i]), at(poly[i % #poly + 1]), t, color)
+        end
+    end
+    local active = s.m ~= nil and s.m.design or nil
+    for _, d in ipairs(s.m ~= nil and s.m.designs or {}) do
+        if d ~= active then
+            outline(d, d.outline, 1, C.line)
+            if type(d.bottom) == "table" then
+                outline(d, d.bottom, 1, C.line)
+            end
+        end
+    end
+    if active ~= nil then
+        outline(active, active.outline, 2, C.green)
+        if type(active.bottom) == "table" then
+            outline(active, active.bottom, 2, C.green)
+        end
+    end
+    for i = 0, 47, 2 do -- de stippelcirkel
+        local a0, a1 = i / 48 * 2 * math.pi, (i + 1) / 48 * 2 * math.pi
+        line(ground(math.cos(a0) * R, math.sin(a0) * R), ground(math.cos(a1) * R, math.sin(a1) * R), 1, C.white)
+    end
+    local pa, pb = Earthworks.points.a, Earthworks.points.b -- de lijn A-B op zijn eigen hoogte
+    if Earthworks.pointInfo() ~= nil then
+        local ext = Screen.settings.line and 2 * R / math.max(Earthworks.pointInfo(), 0.5) or 0
+        local function from(p, q)
+            return { p[1] + (p[1] - q[1]) * ext, p[2] + (p[2] - q[2]) * ext, p[3] + (p[3] - q[3]) * ext }
+        end
+        line(from(pa, pb), from(pb, pa), 2, C.cyan)
+    end
+
+    -- de kraan, solide; daarna de snijkant erover
+    Screen.drawMachine(g, v, s, function(p)
+        local ax, ay, az = p[1] - ex, p[2] - ey, p[3] - ez
+        local z = ax * fx + ay * fy + az * fz
+        if z < NEAR then
+            return nil
+        end
+        return cx + (ax * rx + az * rz) / z * focal, cy - (ax * ux + ay * uy + az * uz) / z * focal, z
+    end, function(p) return ex - p[1], ey - p[2], ez - p[3] end, lightFrom({ dx = hx, dz = hz, rx = rx, rz = rz }, 0.5, 0.6, 1)) -- licht van achter de camera
+    if s.m ~= nil then
+        line(s.m.edge.left, s.m.edge.right, 3, C.edge)
+    end
+end
+
+-- De balk onderaan: CUT of FILL links, midden en rechts, en de naam van de bak
+function Screen.drawValues(g, s)
+    local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
+    local cells = { { key = "left", title = "LINKS", x = 95 }, { key = "center", title = "MIDDEN", x = 219 }, { key = "right", title = "RECHTS", x = 343 } }
+    for _, cell in ipairs(cells) do
+        local d = s.m ~= nil and s.m.cut[cell.key] or nil
+        local cut = d ~= nil and d > 0
+        g.text(d ~= nil and string.format("%.2f", math.abs(d) * factor) or "-.--", cell.x + 6, 337, 14, C.white, true, 1)
+        -- het teken naast de waarde: de streep is het doel; boven de driehoek omlaag (CUT, afgraven: rood), eronder de
+        -- driehoek omhoog (FILL, aanvullen: blauw). Op hoogte (zoals de lichtbalk) is de streep groen. De rest is donkergrijs.
+        local level = Screen.offGrade(d) == 0
+        g.box(cell.x + 23, 323.5, 18, 8, (cut and not level) and C.red or C.dark, 0, TRIANGLE)
+        g.rect(cell.x + 12, 328, 22, 2.5, level and C.green or C.dark)
+        g.box(cell.x + 23, 335, 18, 8, (d ~= nil and not cut and not level) and C.blue or C.dark, math.pi, TRIANGLE)
+        local point = Screen.settings.point -- het meetpunt (of de twee) met een geel opschrift
+        local chosen = point == cell.key or (point == "two" and cell.key ~= "center")
+        g.text(string.format("%s %s [%s]", Screen.tr(cut and "AFGRAVEN" or "OPHOGEN"), Screen.tr(cell.title), unit), cell.x, 353, 4.5, chosen and C.yellow or C.label, chosen, 0.5)
+    end
+    -- de naam van de bak: een lange winkelnaam kleiner (tot cap 5, net boven het opschrift eronder), pas daarna afgekapt
+    local name = string.upper(s.m ~= nil and tostring(s.m.name) or "- - -")
+    local cap = 12
+    while cap > 5 and g.text(name, 0, 0, cap, { 0, 0, 0, 0 }, true) > 100 do -- alleen meten: doorzichtig wordt niet getekend
+        cap = cap - 0.5
+    end
+    local width = g.text(name, 392, 337, cap, C.white, true, 0, 100)
+    g.box(406 + width, 330, 16, 16, C.white, 0, BUCKET)
+    g.text("NAAM VAN DE BAK", 448, 353, 4.5, C.label, false, 0.5)
+    for i = 0, 5 do
+        g.box(226 + i * 6, 358, 2.5, 2.5, i == 0 and C.orange or C.label, 0, DISC)
+    end
+end
+
+-- =====================================================================================================================
+-- MENU: het werkscherm groot over het beeld, te bedienen met de muis op het scherm zelf (zie drawMenuControls); slepen
+-- over een 3D-vak draait de camera, het muiswiel zoomt. Alles geldt meteen, ook op het glas; bij het sluiten worden de
+-- keuzes bewaard. Openen en sluiten zoals het menu van EarthAssist: een eigen invoer-context met de muis aan.
+-- =====================================================================================================================
+Screen.MENU_CONTEXT = "EARTHWORKS_MENU"
+Screen.MENU_DELAY   = 250 -- ms na openen waarin sluiten wordt genegeerd (dezelfde toetsdruk)
+Screen.menu, Screen.revertPending = nil, false
+
+function Screen.menuAge()
+    return (getTimeSec() - Screen.menu.opened) * 1000
+end
+
+-- De menutoets: openen, of (na de eerste 250 ms) sluiten. Escape sluit ook.
+function Screen.toggleMenu(vehicle)
+    if Screen.menu ~= nil then
+        if Screen.menuAge() >= Screen.MENU_DELAY then
+            Screen.closeMenu()
+        end
+        return
+    end
+    if g_inputBinding == nil or InputAction == nil or getTimeSec == nil or (g_gui ~= nil and g_gui:getIsGuiVisible()) then
+        return
+    end
+    local m = { vehicle = vehicle, opened = getTimeSec(), hits = {} }
+    Screen.menu = m
+    m.cursorWasShown = g_inputBinding:getShowMouseCursor()
+    g_inputBinding:setContext(Screen.MENU_CONTEXT, true, false)
+    for _, action in ipairs({ "MENU_BACK", "EARTHWORKS_MENU" }) do
+        if InputAction[action] ~= nil then
+            g_inputBinding:registerActionEvent(InputAction[action], Screen, function() Screen.toggleMenu() end, false, true, false, true)
+        end
+    end
+    g_inputBinding:setShowMouseCursor(true)
+end
+
+function Screen.closeMenu()
+    local m = Screen.menu
+    if m == nil then
+        return
+    end
+    Screen.menu = nil
+    g_inputBinding:removeActionEventsByTarget(Screen)
+    if g_inputBinding:getContextName() == Screen.MENU_CONTEXT then
+        g_inputBinding:revertContext(true)
+    else
+        Screen.revertPending = true -- er staat iets anders bovenop; terugzetten zodra onze context weer bovenaan is
+    end
+    g_inputBinding:setShowMouseCursor(m.cursorWasShown == true)
+    Screen.saveSettings()
+end
+
+-- Een knop of pijl in het menu: wat hij doet (kind, a) en de stap (dir). key = dezelfde knop in het volgende beeld.
+local function menuId(kind, a, dir)
+    return { key = kind .. tostring(a) .. tostring(dir), kind = kind, a = a, dir = dir }
+end
+
+-- De volgende (dir = 1) of vorige keuze uit de lijst, rond
+local function cycle(list, current, dir)
+    local at = 1
+    for i, key in ipairs(list) do
+        if key == current then
+            at = i
+        end
+    end
+    return list[(at - 1 + dir) % #list + 1]
+end
+
+-- Een punt van de bak vastleggen (het midden van de snijkant)
+local function setPoint(s, key)
+    if s.m == nil then
+        return "GEEN BAK HERKEND"
+    end
+    local c = s.m.edge.center
+    Earthworks.points[key] = { c[1], c[2], c[3] }
+    return string.upper(key) .. " GEZET"
+end
+
+-- De knoppen in de vensters die iets doen; s = de toestand van het laatste beeld. Geven een melding terug (of nil).
+Screen.ACTIONS = {
+    pointA = function(s) return setPoint(s, "a") end,
+    pointB = function(s) return setPoint(s, "b") end,
+    clearPoints = function()
+        Earthworks.points = {}
+        return "PUNTEN GEWIST"
+    end,
+    clearMap = function(_, m)
+        if m.confirm ~= "clearMap" then -- de kaart is werk: eerst vragen
+            m.confirm = "clearMap"
+            return "NOG EEN KEER KLIKKEN OM TE WISSEN"
+        end
+        Earthworks.clearMap()
+        m.confirm = nil
+        return "KAART GEWIST"
+    end,
+    levelHere = function(s) -- 10 m lang langs de giek, met de bak in het midden, op de hoogte van de snijkant
+        if s.m == nil then
+            return "GEEN BAK HERKEND"
+        end
+        local c = s.m.edge.center
+        return Earthworks.makeDesign(c[1] - s.dx * 5, c[2], c[3] - s.dz * 5, s.dx, s.dz, 10, 0, Screen.tr("Vlak hier")) or "VLAK HIER GEMAAKT"
+    end,
+    slopeAB = function()
+        local dist, dh = Earthworks.pointInfo()
+        if dist == nil or dist < 1 then
+            return "ZET EERST A EN B, MINSTENS 1 M UIT ELKAAR"
+        end
+        local a, b = Earthworks.points.a, Earthworks.points.b
+        return Earthworks.makeDesign(a[1], a[2], a[3], (b[1] - a[1]) / dist, (b[3] - a[3]) / dist, dist, dh / dist * 100, Screen.tr("Helling A-B")) or "HELLING A-B GEMAAKT"
+    end,
+}
+
+function Screen.menuApply(id, dir)
+    local S, m = Screen.settings, Screen.menu
+    if id.a ~= "clearMap" then -- elke andere klik vergeet de eerste klik op wissen
+        m.confirm = nil
+    end
+    if id.kind == "open" and dir == nil then -- een venster openen, of sluiten als hij al open is
+        m.popup = m.popup ~= id.a and id.a or nil
+        m.message = nil
+    elseif id.kind == "offset" then
+        Earthworks.actionEventOffset(m.vehicle, nil, nil, dir)
+    elseif id.kind == "layout" then
+        S.layout = id.a
+    elseif id.kind == "slot" and dir ~= nil then
+        S.slots[id.a] = cycle(Screen.VIEW_ORDER, S.slots[id.a], dir)
+    elseif id.kind == "set" and type(S[id.a]) == "boolean" then -- aan / uit: een klik op de regel of een pijl
+        S[id.a] = not S[id.a]
+    elseif id.kind == "set" and dir ~= nil and id.a == "point" then
+        S.point = cycle(Screen.POINTS, S.point, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "lang" then
+        S.lang = cycle(Screen.LANGUAGES, S.lang, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "volume" then
+        S.volume = math.clamp(math.floor(S.volume * 10 + 0.5) / 10 + dir * 0.1, 0.1, 1)
+        Screen.playBeep("on") -- meteen horen hoe hard
+    elseif id.kind == "do" and dir == nil then
+        m.message = Screen.ACTIONS[id.a](m.state, m)
+    elseif id.kind == "tol" and dir ~= nil then
+        S[id.a] = tolerance(S[id.a] + dir * 0.01, S[id.a])
+    elseif id.kind == "orbit" and dir ~= nil then -- muiswiel omhoog = dichterbij, voor het aanzicht in dit vak
+        local view = S.slots[id.a]
+        S.zooms[view] = math.clamp(S.zooms[view] * (dir > 0 and 0.9 or 1 / 0.9), Screen.ZOOM_MIN, Screen.ZOOM_MAX)
+    elseif id.kind == "pick" and dir == nil then
+        Earthworks.pickDesign(id.a)
+        m.popup = nil
+    end
+end
+
+function Screen.drawMenu()
+    local m = Screen.menu
+    local veh = m.vehicle
+    if veh == nil or veh.isDeleted or veh.spec_earthworks == nil or (veh.getIsEntered ~= nil and not veh:getIsEntered()) then
+        Screen.closeMenu()
+        return
+    end
+    if Screen.getPixel() == nil then
+        return
+    end
+    local W, H = g_screenWidth, g_screenHeight
+    Screen.createCanvas(nil, 1, { x = 0, y = 0, w = W, h = H }).draw({ 0, 0, 0, 0.6 }, 0, 0, W, H, 0) -- het spel gedimd
+    local k = math.min(W * 0.92 / Screen.REF_W, H * 0.86 / Screen.REF_H) -- beeldpixels per pixel van het voorbeeldscherm
+    m.x, m.y, m.k = (W - Screen.REF_W * k) * 0.5, (H - Screen.REF_H * k) * 0.5, k
+    local cv = Screen.createCanvas(nil, 1, { x = m.x, y = m.y, w = Screen.REF_W * k, h = Screen.REF_H * k })
+    local g = Screen.createPen(cv)
+    g.rect(0, 0, Screen.REF_W, Screen.REF_H, C.black)
+    local s = Screen.getState(veh)
+    Screen.paint(g, s)
+    m.state, m.hits = s, {}
+    for i, r in ipairs(Screen.LAYOUTS[Screen.settings.layout]) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
+        m.hits[#m.hits + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = menuId("orbit", i) }
+    end
+    Screen.drawMenuControls(g, m, s)
+    cv.finish()
+end
+
+-- Wat je op het scherm zelf kunt aanklikken: de naam van het ontwerp (het gebied kiezen), de pijlen naast de offset
+-- (5 cm omhoog of omlaag), de pijlen in de lichtbalk (groen op hoogte) en het schermpje rechtsboven (indeling en
+-- aanzichten). De laatste drie openen een klein venster; een klik ernaast sluit dat weer.
+function Screen.drawMenuControls(g, m, s)
+    local S, L, spots = Screen.settings, Screen.LIGHTBAR, s.spots
+    local function hit(x, y, w, h, id)
+        m.hits[#m.hits + 1] = { x = x, y = y, w = w, h = h, id = id }
+    end
+    local function button(x, y, w, h, id, color)
+        hit(x, y, w, h, id)
+        g.rect(x, y, w, h, m.hover == id.key and C.barOff or color or C.button)
+    end
+    -- ◀ tekst ▶ over de breedte w; het muiswiel werkt op de hele regel
+    local function stepper(x, y, w, kind, a, text)
+        hit(x, y, w, 22, menuId(kind, a, nil))
+        g.rect(x + 24, y, w - 48, 22, C.dark)
+        g.text(text, x + w * 0.5, y + 14.5, 7, C.white, true, 0.5, w - 52)
+        for _, dir in ipairs({ -1, 1 }) do
+            local bx = dir < 0 and x or x + w - 22
+            button(bx, y, 22, 22, menuId(kind, a, dir))
+            g.box(bx + 11, y + 11, 10, 9, C.white, dir * math.pi * 0.5, TRIANGLE) -- de driehoek wijst omlaag; gedraaid naar links of rechts
+        end
+    end
+    -- een plek op het scherm: licht op als de muis erop staat of zijn venster open is
+    local function spot(r, id)
+        hit(r[1], r[2], r[3], r[4], id)
+        if m.hover == id.key or (id.kind == "open" and m.popup == id.a) then
+            g.rect(r[1], r[2], r[3], r[4], { 1, 1, 1, 0.15 })
+        end
+    end
+    spot(spots.name, menuId("open", "name"))
+    spot(spots.up, menuId("offset", nil, 1))
+    spot(spots.down, menuId("offset", nil, -1))
+    spot({ L.x - 3, L.mid - 9, L.w + 6, 18 }, menuId("open", "tol"))
+    spot({ 522, 54, 38, 34 }, menuId("open", "layout"))
+    spot({ 490, 22, 20, 18 }, menuId("open", "sound"))   -- de bel: piepjes
+    spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: de taal
+    spot({ 538, 22, 22, 18 }, menuId("open", "map"))     -- het raster: de kaart
+    spot({ 522, 178, 38, 44 }, menuId("open", "point"))  -- de bak: meetpunt en te diep
+    spot({ 522, 316, 38, 34 }, menuId("open", "points")) -- het rondje: punten A-B, lijn en ontwerp hier
+    m.popupFrom = #m.hits + 1 -- alles hierna hoort bij het open venster
+    local function window(x, y, w, h)
+        hit(x, y, w, h, menuId("window"))
+        g.rect(x - 1, y - 1, w + 2, h + 2, C.black)
+        g.rect(x, y, w, h, C.panel)
+    end
+    -- een regel met een naam en ◀ waarde ▶ (kind "set": een instelling)
+    local function setting(x, y, label, key, text)
+        g.text(label, x + 8, y + 14.5, 6.5, C.white, true, 0, 60)
+        stepper(x + 72, y, 112, "set", key, text)
+    end
+    local function onOff(key)
+        return S[key] and "AAN" or "UIT"
+    end
+    local function action(x, y, w, key, label)
+        button(x, y, w, 22, menuId("do", key))
+        g.text(label, x + w * 0.5, y + 14.5, 6, C.white, true, 0.5, w - 6)
+    end
+    local function message(x, y)
+        if m.message ~= nil then
+            g.text(m.message, x, y, 5.5, C.yellow, true, 0, 200)
+        end
+    end
+    local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
+
+    if m.popup == "name" then
+        -- automatisch het ontwerp onder de bak, of vast een gebied van EarthAssist (dat wordt daar ook gekozen)
+        local ea = Earthworks.earthAssist()
+        local choices = { { name = "AUTOMATISCH (ONDER DE BAK)" } }
+        for _, d in ipairs(ea ~= nil and Earthworks.getDesigns(ea) or {}) do
+            choices[#choices + 1] = { id = d.id, name = tostring(d.name) }
+        end
+        local current = choices[1]
+        for _, c in ipairs(choices) do
+            if c.id ~= nil and c.id == Earthworks.pinned then
+                current = c
+            end
+        end
+        local top = math.min(80, Screen.REF_H - #choices * 16 - 2) -- onder de naam, of zo ver omhoog als nodig
+        window(36, top - 2, 220, #choices * 16 + 4)
+        for i, c in ipairs(choices) do
+            local y = top + (i - 1) * 16
+            button(38, y, 216, 16, menuId("pick", c.id), c == current and C.strip or C.button)
+            g.text(c.name, 44, y + 11, 6, c == current and C.yellow or C.white, c == current, 0, 204)
+        end
+    elseif m.popup == "tol" then
+        local x, y = L.x + L.w + 6, L.mid - 46
+        window(x, y, 152, 92)
+        g.text("GROEN OP HOOGTE", x + 8, y + 13, 6, C.label, true)
+        for i, row in ipairs({ { "above", "BOVEN" }, { "below", "ONDER" } }) do
+            local ry = y + 19 + (i - 1) * 26
+            g.text(row[2], x + 8, ry + 14.5, 7, C.white, true)
+            stepper(x + 54, ry, 90, "tol", row[1], string.format("%d CM", math.floor(S[row[1]] * 100 + 0.5)))
+        end
+        g.text("ERBOVEN ROOD, ERONDER BLAUW", x + 8, y + 85, 4.5, C.label)
+    elseif m.popup == "layout" then
+        local x, y = 328, 54
+        window(x, y, 188, 76 + #Screen.LAYOUTS[S.layout] * 31)
+        g.text("INDELING", x + 12, y + 14, 6, C.label, true)
+        for n, list in ipairs(Screen.LAYOUTS) do
+            local bx, by = x + 12 + (n - 1) * 56, y + 20
+            if n == S.layout then
+                g.rect(bx - 2, by - 2, 56, 38, C.yellow)
+            end
+            button(bx, by, 52, 34, menuId("layout", n))
+            for _, r in ipairs(list) do -- een plaatje van de indeling
+                g.rect(bx + 6 + (r.x - 38) / 477 * 40, by + 5 + (r.y - 80) / 227 * 24, r.w / 477 * 40 - 0.8, r.h / 227 * 24 - 0.8, C.sand)
+            end
+        end
+        g.text("AANZICHTEN", x + 12, y + 68, 6, C.label, true)
+        for i, r in ipairs(Screen.LAYOUTS[S.layout]) do
+            local ry = y + 73 + (i - 1) * 31
+            g.text(r.name, x + 12, ry + 6, 4.5, C.label)
+            stepper(x + 12, ry + 9, 164, "slot", i, Screen.VIEW_INFO[S.slots[i]][2])
+        end
+    elseif m.popup == "sound" then
+        local x, y = 316, 40
+        window(x, y, 192, 92)
+        g.text("GELUID", x + 8, y + 13, 6, C.label, true)
+        setting(x, y + 19, "PIEPJES", "beep", onOff("beep"))
+        setting(x, y + 45, "VOLUME", "volume", string.format("%d %%", math.floor(S.volume * 100 + 0.5)))
+        g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
+    elseif m.popup == "lang" then
+        local x, y = 336, 40
+        window(x, y, 192, 50)
+        g.text("TAAL", x + 8, y + 13, 6, C.label, true)
+        stepper(x + 8, y + 19, 176, "set", "lang", Screen.LANGUAGE_NAMES[S.lang])
+    elseif m.popup == "map" then
+        local x, y = 344, 40
+        window(x, y, 192, 104)
+        g.text("KAART VAN DE BAK (BOVENAANZICHT)", x + 8, y + 13, 6, C.label, true, 0, 176)
+        setting(x, y + 19, "TONEN", "map", onOff("map"))
+        action(x + 8, y + 47, 80, "clearMap", m.confirm == "clearMap" and "ZEKER?" or "WISSEN")
+        g.text(string.format("%.0f M2", Earthworks.mapCount * Earthworks.MAP_CELL ^ 2), x + 184, y + 62, 6.5, C.white, true, 1)
+        g.text("ROOD = HOOG   GROEN = GOED   BLAUW = LAAG", x + 8, y + 84, 4.5, C.label, false, 0, 176)
+        message(x + 8, y + 97)
+    elseif m.popup == "point" then
+        local x, y = 326, 154
+        window(x, y, 192, 92)
+        g.text("MEETPUNT OP DE BAK", x + 8, y + 13, 6, C.label, true)
+        setting(x, y + 19, "PUNT", "point", Screen.POINT_NAMES[S.point])
+        setting(x, y + 45, "TE DIEP", "overcut", onOff("overcut"))
+        g.text("LICHTBALK EN PIEPJES VOLGEN DIT PUNT", x + 8, y + 83, 4.5, C.label, false, 0, 176)
+    elseif m.popup == "points" then
+        local x, y = 300, 136
+        window(x, y, 216, 192)
+        g.text("PUNTEN MET DE BAK", x + 8, y + 13, 6, C.label, true)
+        action(x + 8, y + 19, 64, "pointA", "A HIER")
+        action(x + 76, y + 19, 64, "pointB", "B HIER")
+        action(x + 144, y + 19, 64, "clearPoints", "WISSEN")
+        local dist, dh, slope = Earthworks.pointInfo()
+        local rows = { { "AFSTAND", dist and string.format("%.2f %s", dist * factor, unit) },
+                       { "HOOGTEVERSCHIL", dh and string.format("%+.2f %s", dh * factor, unit) },
+                       { "HELLING", slope and string.format("%+.1f %%", slope) } }
+        for i, r in ipairs(rows) do
+            g.text(r[1], x + 8, y + 52 + i * 11, 5.5, C.label, false)
+            g.text(r[2] or "- - -", x + 208, y + 52 + i * 11, 6, C.white, true, 1)
+        end
+        setting(x + 24, y + 96, "LIJN A-B", "line", onOff("line"))
+        g.text("ONTWERP IN EARTHASSIST", x + 8, y + 136, 6, C.label, true)
+        action(x + 8, y + 142, 98, "levelHere", "VLAK HIER")
+        action(x + 110, y + 142, 98, "slopeAB", "HELLING A-B")
+        message(x + 8, y + 182)
+    end
+end
+
+function Screen.mouseEvent(posX, posY, isDown, isUp, button)
+    local m = Screen.menu
+    if m == nil or m.k == nil or (g_gui ~= nil and g_gui:getIsGuiVisible()) then
+        return
+    end
+    local x = (posX * g_screenWidth - m.x) / m.k
+    local y = Screen.REF_H - (posY * g_screenHeight - m.y) / m.k -- de muis telt van onder, het voorbeeldscherm van boven
+    local id, index = nil, nil
+    for i = #m.hits, 1, -1 do -- de bovenste eerst
+        local h = m.hits[i]
+        if x >= h.x and x <= h.x + h.w and y >= h.y and y <= h.y + h.h then
+            id, index = h.id, i
+            break
+        end
+    end
+    m.hover = id ~= nil and id.key or nil
+    if m.drag ~= nil then -- slepen over een 3D-vak: links-rechts rond de kraan, op-neer hoger of lager
+        if isUp and button == Input.MOUSE_BUTTON_LEFT then
+            m.drag = nil
+        else
+            local S = Screen.settings
+            S.yaw = (S.yaw - (x - m.drag.x) * 0.6 + 180) % 360 - 180
+            S.tilt = math.clamp(S.tilt + (y - m.drag.y) * 0.4, Screen.TILT_MIN, Screen.TILT_MAX)
+            m.drag.x, m.drag.y = x, y
+        end
+        return
+    end
+    if not isDown or Screen.menuAge() < Screen.MENU_DELAY then
+        return
+    end
+    if button == Input.MOUSE_BUTTON_LEFT and (x < 0 or x > Screen.REF_W or y < 0 or y > Screen.REF_H) then
+        Screen.closeMenu() -- naast het scherm geklikt
+        return
+    end
+    if m.popup ~= nil and (index == nil or (index < m.popupFrom and id.kind ~= "open")) then
+        m.popup = nil -- een klik naast het open venster sluit het alleen
+        return
+    end
+    if id == nil then
+        return
+    end
+    if button == Input.MOUSE_BUTTON_LEFT and id.kind == "orbit" and Screen.settings.slots[id.a] == "view3d" then
+        m.drag = { x = x, y = y }
+    elseif button == Input.MOUSE_BUTTON_LEFT then
+        Screen.menuApply(id, id.dir)
+    elseif button == Input.MOUSE_BUTTON_WHEEL_UP or button == Input.MOUSE_BUTTON_WHEEL_DOWN then
+        Screen.menuApply(id, button == Input.MOUSE_BUTTON_WHEEL_UP and 1 or -1)
+    end
+end
+
+-- Een eigen tabel: het spel roept elke frame draw() en update() van een listener aan, zonder voertuig
+addModEventListener({
+    draw = function()
+        if Screen.menu ~= nil and (g_gui == nil or not g_gui:getIsGuiVisible()) then
+            local ok, err = pcall(Screen.drawMenu)
+            if not ok then -- een fout mag het menu niet open laten met de muis aan
+                Logging.warning("Earthworks: fout in het menu, het gaat dicht: %s", tostring(err))
+                Screen.closeMenu()
+            end
+        end
+    end,
+    update = function()
+        if Screen.revertPending and g_inputBinding ~= nil and g_inputBinding:getContextName() == Screen.MENU_CONTEXT then
+            g_inputBinding:revertContext(true)
+            Screen.revertPending = false
+        end
+    end,
+    mouseEvent = function(_, posX, posY, isDown, isUp, button)
+        Screen.mouseEvent(posX, posY, isDown, isUp, button)
+    end,
+    deleteMap = function()
+        Screen.closeMenu()
+        if Earthworks ~= nil then
+            Earthworks.pinned, Earthworks.points = nil, {} -- de gebieden en de punten horen bij de savegame
+            Earthworks.map, Earthworks.mapCount = nil, 0 -- de kaart wordt bij de volgende savegame daaruit geladen
+        end
+        Screen.revertPending = false
+        Screen:deleteMap()
+    end,
+})
