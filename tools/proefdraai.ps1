@@ -4,7 +4,6 @@
 #   powershell -ExecutionPolicy Bypass -File tools\proefdraai.ps1
 # Er staat geen Lua op deze pc; de LuaJIT van OBS Studio (lua51.dll) voert het uit. Met een andere Lua 5.1-dll: -LuaDll.
 param(
-    [string]$EarthAssist = "$env:USERPROFILE\Documents\My Games\FarmingSimulator2025\mods\FS25_0_EarthAssist",
     [string]$LuaDll = "C:\Program Files\obs-studio\bin\64bit\lua51.dll"
 )
 $mod = Split-Path -Parent $PSScriptRoot
@@ -13,7 +12,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 if (-not (Test-Path $LuaDll)) { throw "Geen Lua gevonden: $LuaDll" }
 # De mappen gaan als globale waarden mee in een startbestandje (de dll ziet omgevingsvariabelen van PowerShell niet)
 $start = Join-Path $dir "start.lua"
-$lines = foreach ($pair in @(@("EW_MOD", $mod), @("EW_EARTHASSIST", $EarthAssist), @("EW_OUT", $dir), @("dofile", "$PSScriptRoot\proefdraai.lua"))) {
+$lines = foreach ($pair in @(@("EW_MOD", $mod), @("EW_OUT", $dir), @("dofile", "$PSScriptRoot\proefdraai.lua"))) {
     $path = $pair[1] -replace '\\', '/'
     if ($pair[0] -eq "dofile") { "dofile([[$path]])" } else { "$($pair[0]) = [[$path/]]" }
 }
@@ -48,8 +47,8 @@ Add-Type -AssemblyName System.Drawing
 $W, $H = 1142, 730
 $images = @{
     "shapes.png"       = New-Object System.Drawing.Bitmap "$mod\textures\shapes.png"
-    "font_regular.png" = New-Object System.Drawing.Bitmap "$EarthAssist\textures\font_regular.png"
-    "font_bold.png"    = New-Object System.Drawing.Bitmap "$EarthAssist\textures\font_bold.png"
+    "font_regular.png" = New-Object System.Drawing.Bitmap "$mod\textures\font_regular.png"
+    "font_bold.png"    = New-Object System.Drawing.Bitmap "$mod\textures\font_bold.png"
 }
 function ToSrgb([double]$v) { return [Math]::Pow([Math]::Max([double]0, [Math]::Min([double]1, $v)), 1 / 2.2) }
 

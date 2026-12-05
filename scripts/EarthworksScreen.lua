@@ -9,7 +9,7 @@
 -- log.txt. Met <screen> in de xml van het voertuig is alles bij te stellen; zie README.md.
 --
 -- Het werkscherm zelf (onderaan dit bestand) is opgebouwd uit effen vlakken, lijnen, vier vormen
--- (textures/shapes.png) en de letters van EarthAssist. Alle plekken zijn pixels van het voorbeeldscherm (571 x 365).
+-- (textures/shapes.png) en de letters (Archivo, textures/font_*.png). Alle plekken zijn pixels van het voorbeeldscherm (571 x 365).
 -- =====================================================================================================================
 
 EarthworksScreen = {}
@@ -19,7 +19,7 @@ Screen.MOD_DIR    = g_currentModDirectory or ""
 Screen.PIXEL_FILE = "textures/pixel.png"  -- wit vlakje voor alle effen vlakken
 Screen.SHAPE_FILE = "textures/shapes.png" -- witte vormen van 64 x 64: schijf, driehoek (punt omlaag), afgerond vierkant, bak
 Screen.images     = {}                    -- bestandsnaam -> overlay (of false)
-Screen.fonts      = {}                    -- "regular" / "bold" -> de letters van EarthAssist (of false)
+Screen.fonts      = {}                    -- "regular" / "bold" -> de letters (of false)
 
 Screen.REF_W, Screen.REF_H = 571, 365 -- het voorbeeldscherm: alle plekken en maten van het werkscherm zijn pixels hierin
 Screen.REACH    = 9    -- m: straal van de stippelcirkel om de machine (groter als de bak verder komt)
@@ -107,8 +107,8 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "Vlak hier", "Flat here", "Ebene hier" }, { "Helling A-B", "Slope A-B", "Gefälle A-B" },
     { "VLAK HIER GEMAAKT", "FLAT HERE CREATED", "EBENE HIER ERSTELLT" },
     { "HELLING A-B GEMAAKT", "SLOPE A-B CREATED", "GEFÄLLE A-B ERSTELLT" },
-    { "KAN NIET IN DEZE EARTHASSIST", "NOT POSSIBLE IN THIS EARTHASSIST", "IN DIESEM EARTHASSIST NICHT MÖGLICH" },
-    { "ALLEEN DE HOST", "HOST ONLY", "NUR DER HOST" }, { "DE LIJST IS VOL", "THE LIST IS FULL", "DIE LISTE IST VOLL" },
+    { "KAN NIET IN DEZE TERRAFARM", "NOT POSSIBLE IN THIS TERRAFARM", "IN DIESEM TERRAFARM NICHT MÖGLICH" },
+    { "DE LIJST IS VOL", "THE LIST IS FULL", "DIE LISTE IST VOLL" },
     { "MISLUKT", "FAILED", "FEHLGESCHLAGEN" }, { "AAN", "ON", "AN" }, { "UIT", "OFF", "AUS" },
     { "AUTOMATISCH (ONDER DE BAK)", "AUTOMATIC (UNDER THE BUCKET)", "AUTOMATISCH (UNTER DEM LÖFFEL)" },
     { "GROEN OP HOOGTE", "GREEN ON GRADE", "GRÜN AUF HÖHE" }, { "BOVEN", "ABOVE", "OBEN" }, { "ONDER", "BELOW", "UNTEN" },
@@ -124,7 +124,7 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "PUNTEN MET DE BAK", "POINTS WITH THE BUCKET", "PUNKTE MIT DEM LÖFFEL" }, { "A HIER", "A HERE", "A HIER" },
     { "B HIER", "B HERE", "B HIER" }, { "AFSTAND", "DISTANCE", "ABSTAND" }, { "HOOGTEVERSCHIL", "HEIGHT DIFFERENCE", "HÖHENUNTERSCHIED" },
     { "HELLING", "SLOPE", "GEFÄLLE" }, { "LIJN A-B", "LINE A-B", "LINIE A-B" },
-    { "ONTWERP IN EARTHASSIST", "DESIGN IN EARTHASSIST", "ENTWURF IN EARTHASSIST" }, { "VLAK HIER", "FLAT HERE", "EBENE HIER" },
+    { "ONTWERP IN TERRAFARM", "DESIGN IN TERRAFARM", "ENTWURF IN TERRAFARM" }, { "VLAK HIER", "FLAT HERE", "EBENE HIER" },
     { "HELLING A-B", "SLOPE A-B", "GEFÄLLE A-B" }, { "TAAL", "LANGUAGE", "SPRACHE" },
     { "INLOGGEN", "LOG IN", "ANMELDEN" }, { "NIEUWE PINCODE", "NEW PIN", "NEUE PIN" },
     { "VOER JE PINCODE IN", "ENTER YOUR PIN", "PIN EINGEBEN" }, { "VERKEERDE PINCODE", "WRONG PIN", "FALSCHE PIN" },
@@ -185,15 +185,13 @@ function Screen.getPixel()
     return Screen.getImage(Screen.MOD_DIR .. Screen.PIXEL_FILE)
 end
 
--- De letters van EarthAssist (Archivo): de afbeelding met alle letters en de maten per getekende grootte
--- (EarthAssistFontData). key = "regular" of "bold". nil als EarthAssist ze niet (meer zo) heeft: dan geen tekst.
+-- De letters (Archivo, overgenomen uit EarthAssist): de afbeelding met alle letters en de maten per getekende grootte
+-- (EarthworksFontData). key = "regular" of "bold". nil als ze er niet zijn: dan geen tekst.
 function Screen.loadFont(key)
     local font = Screen.fonts[key]
     if font == nil then
         font = false
-        local env = Earthworks.earthAssist()
-        local data = env ~= nil and env.EarthAssistFontData or nil
-        local dir = (env ~= nil and type(env.EarthAssistFont) == "table") and env.EarthAssistFont.MOD_DIR or nil
+        local data, dir = EarthworksFontData, Screen.MOD_DIR
         if type(data) == "table" and type(data.sets) == "table" and type(data.sets[key]) == "table" and #data.sets[key] > 0
             and type(data.textures) == "table" and type(data.textures[key]) == "string" and type(dir) == "string"
             and type(data.width) == "number" and type(data.height) == "number" then
@@ -203,7 +201,7 @@ function Screen.loadFont(key)
             end
         end
         if not font then
-            Logging.warning("Earthworks: de letters van EarthAssist (%s) zijn niet gevonden; het scherm blijft zonder tekst.", key)
+            Logging.warning("Earthworks: de letters (%s) zijn niet gevonden; het scherm blijft zonder tekst.", key)
         end
         Screen.fonts[key] = font
     end
@@ -273,13 +271,13 @@ function Screen:deleteMap()
 end
 
 -- =====================================================================================================================
--- INSTELLINGEN: één bestand voor alle savegames, net als de taal van EarthAssist
+-- INSTELLINGEN: één bestand voor alle savegames
 -- =====================================================================================================================
 function Screen.settingsPath()
     if getUserProfileAppPath == nil then
         return nil
     end
-    return getUserProfileAppPath() .. "modSettings/FS25_0_Earthworks.xml"
+    return getUserProfileAppPath() .. "modSettings/FS25_0_EarthWorks_Terra.xml"
 end
 
 -- Een grens voor groen: in hele cm, tussen 0 en TOL_MAX
@@ -1088,7 +1086,7 @@ function Screen.createPen(cv)
     end
 
     -- Tekst op de schrijflijn (x, y). cap = hoogte van de hoofdletters, align = 0 links, 0.5 midden, 1 rechts,
-    -- maxW = de tekst breekt af voor hij breder wordt. Tekens die EarthAssist niet heeft, vallen weg. Geeft de breedte.
+    -- maxW = de tekst breekt af voor hij breder wordt. Tekens die het lettertype niet heeft, vallen weg. Geeft de breedte.
     function g.text(str, x, y, cap, color, bold, align, maxW)
         local font = Screen.loadFont(bold and "bold" or "regular")
         if font == nil then
@@ -2122,7 +2120,7 @@ end
 -- over een 3D-vak draait de camera, het muiswiel zoomt. Alles geldt meteen, ook op het glas; bij het sluiten worden de
 -- keuzes bewaard. Openen en sluiten zoals het menu van EarthAssist: een eigen invoer-context met de muis aan.
 -- =====================================================================================================================
-Screen.MENU_CONTEXT = "EARTHWORKS_MENU"
+Screen.MENU_CONTEXT = "EARTHWORKS_TERRA_MENU"
 Screen.MENU_DELAY   = 250 -- ms na openen waarin sluiten wordt genegeerd (dezelfde toetsdruk)
 Screen.menu, Screen.revertPending = nil, false
 
@@ -2145,7 +2143,7 @@ function Screen.toggleMenu(vehicle)
     Screen.menu = m
     m.cursorWasShown = g_inputBinding:getShowMouseCursor()
     g_inputBinding:setContext(Screen.MENU_CONTEXT, true, false)
-    for _, action in ipairs({ "MENU_BACK", "EARTHWORKS_MENU" }) do
+    for _, action in ipairs({ "MENU_BACK", "EARTHWORKS_TERRA_MENU" }) do
         if InputAction[action] ~= nil then
             g_inputBinding:registerActionEvent(InputAction[action], Screen, function() Screen.toggleMenu() end, false, true, false, true)
         end
@@ -2212,12 +2210,12 @@ Screen.ACTIONS = {
         m.confirm = nil
         return "KAART GEWIST"
     end,
-    levelHere = function(s) -- 10 m lang langs de giek, met de bak in het midden, op de hoogte van de snijkant
+    levelHere = function(s, m) -- 10 m lang langs de giek, met de bak in het midden, op de hoogte van de snijkant
         if s.m == nil then
             return "GEEN BAK HERKEND"
         end
         local c = s.m.edge.center
-        return Earthworks.makeDesign(c[1] - s.dx * 5, c[2], c[3] - s.dz * 5, s.dx, s.dz, 10, 0, Screen.tr("Vlak hier")) or "VLAK HIER GEMAAKT"
+        return Earthworks.makeDesign(c[1] - s.dx * 5, c[2], c[3] - s.dz * 5, s.dx, s.dz, 10, 0, Screen.tr("Vlak hier"), m.vehicle) or "VLAK HIER GEMAAKT"
     end,
     newPin = function(_, m) -- het cijferblok voor de nieuwe code; leeg wissen gaat terug
         m.newPin, m.digits, m.popup = true, "", nil
@@ -2225,13 +2223,13 @@ Screen.ACTIONS = {
     logout = function(_, m) -- meteen weer het cijferblok
         m.vehicle.spec_earthworks.loggedIn, m.digits, m.popup = false, "", nil
     end,
-    slopeAB = function()
+    slopeAB = function(_, m)
         local dist, dh = Earthworks.pointInfo()
         if dist == nil or dist < 1 then
             return "ZET EERST A EN B, MINSTENS 1 M UIT ELKAAR"
         end
         local a, b = Earthworks.points.a, Earthworks.points.b
-        return Earthworks.makeDesign(a[1], a[2], a[3], (b[1] - a[1]) / dist, (b[3] - a[3]) / dist, dist, dh / dist * 100, Screen.tr("Helling A-B")) or "HELLING A-B GEMAAKT"
+        return Earthworks.makeDesign(a[1], a[2], a[3], (b[1] - a[1]) / dist, (b[3] - a[3]) / dist, dist, dh / dist * 100, Screen.tr("Helling A-B"), m.vehicle) or "HELLING A-B GEMAAKT"
     end,
 }
 
@@ -2274,7 +2272,7 @@ function Screen.menuApply(id, dir)
         local view = S.slots[id.a]
         S.zooms[view] = math.clamp(S.zooms[view] * (dir > 0 and 0.9 or 1 / 0.9), Screen.ZOOM_MIN, Screen.ZOOM_MAX)
     elseif id.kind == "pick" and dir == nil then
-        Earthworks.pickDesign(id.a)
+        Earthworks.pickDesign(id.a, m.vehicle)
         m.popup = nil
     end
 end
@@ -2382,8 +2380,8 @@ function Screen.drawMenuControls(g, m, s)
     local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
 
     if m.popup == "name" then
-        -- automatisch het ontwerp onder de bak, of vast een gebied van EarthAssist (dat wordt daar ook gekozen)
-        local ea = Earthworks.earthAssist()
+        -- automatisch het gebied onder de bak, of vast een gebied van TerraFarm (dat wordt daar ook het werkgebied)
+        local ea = Earthworks.terraFarm()
         local choices = { { name = "AUTOMATISCH (ONDER DE BAK)" } }
         for _, d in ipairs(ea ~= nil and Earthworks.getDesigns(ea) or {}) do
             choices[#choices + 1] = { id = d.id, name = tostring(d.name) }
@@ -2486,7 +2484,7 @@ function Screen.drawMenuControls(g, m, s)
             g.text(r[2] or "- - -", x + 208, y + 52 + i * 11, 6, C.white, true, 1)
         end
         setting(x + 24, y + 96, "LIJN A-B", "line", onOff("line"))
-        g.text("ONTWERP IN EARTHASSIST", x + 8, y + 136, 6, C.label, true)
+        g.text("ONTWERP IN TERRAFARM", x + 8, y + 136, 6, C.label, true)
         action(x + 8, y + 142, 98, "levelHere", "VLAK HIER")
         action(x + 110, y + 142, 98, "slopeAB", "HELLING A-B")
         message(x + 8, y + 182)

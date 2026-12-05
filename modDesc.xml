@@ -4,23 +4,23 @@
     <version>1.0.0.0</version>
 
     <title>
-        <en>Earthworks</en>
-        <nl>Earthworks</nl>
+        <en>EarthWorks Terra</en>
+        <nl>EarthWorks Terra</nl>
     </title>
 
     <description>
-        <en><![CDATA[Earthworks: grade control screen for excavators.
+        <en><![CDATA[EarthWorks Terra: grade control screen for excavators, for TerraFarm.
 
 - The work screen in the cab: plan view, profile view and cross-section with the design
 - Cut or fill at the left, centre and right of the cutting edge, and a light bar
-- Designs and the cutting edge come from EarthAssist: no extra tags in the bucket
+- Designs are the TerraFarm areas, the cutting edge is the TerraFarm work area: no extra tags in the bucket
 - Ctrl + Page Up / Page Down moves the design up or down (vertical offset)
 - Ctrl + T opens the screen large: choose 1, 2 or 3 views (plan, profile, cross-section or 3D) and when the bar turns green]]></en>
-        <nl><![CDATA[Earthworks: machinebesturing voor graafmachines.
+        <nl><![CDATA[EarthWorks Terra: machinebesturing voor graafmachines, voor TerraFarm.
 
 - Het werkscherm in de cabine: bovenaanzicht, zijaanzicht en dwarsprofiel met het ontwerp
 - Afgraven of ophogen links, midden en rechts van de snijkant, en een lichtbalk
-- Ontwerpen en de snijkant komen uit EarthAssist: geen extra regels in de bak
+- De ontwerpen zijn de gebieden van TerraFarm, de snijkant is de werkrand van TerraFarm: geen extra regels in de bak
 - Ctrl + Page Up / Page Down schuift het ontwerp omhoog of omlaag (verticale offset)
 - Ctrl + T opent het scherm groot: kies 1, 2 of 3 aanzichten (boven, zij, dwarsprofiel of 3D) en wanneer de balk groen wordt]]></nl>
     </description>
@@ -29,7 +29,7 @@
     <multiplayer supported="true" />
 
     <dependencies>
-        <dependency>FS25_0_EarthAssist</dependency>
+        <dependency>FS25_0_TerraFarm</dependency>
     </dependencies>
 
     <specializations>
@@ -37,39 +37,40 @@
     </specializations>
 
     <extraSourceFiles>
+        <sourceFile filename="scripts/EarthworksFontData.lua" />
         <sourceFile filename="scripts/EarthworksScreen.lua" />
     </extraSourceFiles>
 
     <actions>
-        <action name="EARTHWORKS_OFFSET_UP"   category="VEHICLE" axisType="HALF" />
-        <action name="EARTHWORKS_OFFSET_DOWN" category="VEHICLE" axisType="HALF" />
-        <action name="EARTHWORKS_MENU"        category="VEHICLE" axisType="HALF" />
+        <action name="EARTHWORKS_TERRA_OFFSET_UP"   category="VEHICLE" axisType="HALF" />
+        <action name="EARTHWORKS_TERRA_OFFSET_DOWN" category="VEHICLE" axisType="HALF" />
+        <action name="EARTHWORKS_TERRA_MENU"        category="VEHICLE" axisType="HALF" />
     </actions>
 
     <inputBinding>
-        <actionBinding action="EARTHWORKS_OFFSET_UP">
+        <actionBinding action="EARTHWORKS_TERRA_OFFSET_UP">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_lctrl KEY_pageup" />
         </actionBinding>
-        <actionBinding action="EARTHWORKS_OFFSET_DOWN">
+        <actionBinding action="EARTHWORKS_TERRA_OFFSET_DOWN">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_lctrl KEY_pagedown" />
         </actionBinding>
-        <actionBinding action="EARTHWORKS_MENU">
+        <actionBinding action="EARTHWORKS_TERRA_MENU">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_lctrl KEY_t" />
         </actionBinding>
     </inputBinding>
 
     <l10n>
-        <text name="input_EARTHWORKS_OFFSET_UP">
-            <en>Earthworks: Vertical offset +5 cm</en>
-            <nl>Earthworks: Verticale offset +5 cm</nl>
+        <text name="input_EARTHWORKS_TERRA_OFFSET_UP">
+            <en>EarthWorks Terra: Vertical offset +5 cm</en>
+            <nl>EarthWorks Terra: Verticale offset +5 cm</nl>
         </text>
-        <text name="input_EARTHWORKS_OFFSET_DOWN">
-            <en>Earthworks: Vertical offset -5 cm</en>
-            <nl>Earthworks: Verticale offset -5 cm</nl>
+        <text name="input_EARTHWORKS_TERRA_OFFSET_DOWN">
+            <en>EarthWorks Terra: Vertical offset -5 cm</en>
+            <nl>EarthWorks Terra: Verticale offset -5 cm</nl>
         </text>
-        <text name="input_EARTHWORKS_MENU">
-            <en>Earthworks: Screen settings</en>
-            <nl>Earthworks: Scherm instellen</nl>
+        <text name="input_EARTHWORKS_TERRA_MENU">
+            <en>EarthWorks Terra: Screen settings</en>
+            <nl>EarthWorks Terra: Scherm instellen</nl>
         </text>
     </l10n>
 </modDesc>

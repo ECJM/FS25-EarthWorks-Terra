@@ -1,8 +1,7 @@
--- Proefdraai van Earthworks buiten het spel: de functies van het spel zijn nagebootst, EarthAssist is een namaak
--- met de echte letter-maten. Schrijft elke getekende overlay naar draws*.txt en een verslag naar report.txt.
+-- Proefdraai van Earthworks buiten het spel: de functies van het spel zijn nagebootst, TerraFarm is een namaak.
+-- Schrijft elke getekende overlay naar draws*.txt en een verslag naar report.txt.
 -- Niet los te draaien: tools/proefdraai.ps1 voert dit uit en geeft de mappen door (met / aan het eind).
 local MOD = assert(EW_MOD, "draai dit met tools/proefdraai.ps1")
-local EA = assert(EW_EARTHASSIST)
 local OUT = assert(EW_OUT)
 
 local report = {}
@@ -13,7 +12,7 @@ end
 math.clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end -- Luau heeft deze, Lua 5.1 niet
 
 -- het spel -----------------------------------------------------------------------------------------------------------
-g_currentModName, g_currentModDirectory = "FS25_0_Earthworks", MOD
+g_currentModName, g_currentModDirectory = "FS25_0_EarthWorks_Terra", MOD
 g_screenWidth, g_screenHeight = 1142, 730
 g_time = 1000
 Logging = {
@@ -69,11 +68,15 @@ end
 -- nodes zijn tabellen met een plek; alles staat recht (geen draaiing)
 function entityExists(n) return type(n) == "table" end
 function setVisibility(n, v) n.visible = v end
-function getWorldTranslation(n) return n.pos[1], n.pos[2], n.pos[3] end
+local scanned -- de werkrand van de TerraFarm-bak (hieronder)
+function getWorldTranslation(n) local p = n.edge and scanned(n.edge) or n.pos return p[1], p[2], p[3] end
 function localToWorld(n, x, y, z) return n.pos[1] + x, n.pos[2] + y, n.pos[3] + z end
 function worldToLocal(n, x, y, z) return x - n.pos[1], y - n.pos[2], z - n.pos[3] end
 function localDirectionToLocal(a, b, x, y, z) return x, y, z end
-function localDirectionToWorld(n, x, y, z) return x, y, z end
+function localDirectionToWorld(n, x, y, z)
+    if n.edge and z == 1 then return unpack(scanned("forward")) end -- de tanden wijzen langs z van de werkrand
+    return x, y, z
+end
 local screenNode = { pos = { 0.4, 101.6, 1.2 } }
 local camera = { pos = { 0.4, 101.6, 2.0 } }
 function getCamera() return camera end
@@ -96,7 +99,7 @@ g_currentMission = { environment = { currentHour = 9, currentMinute = 56 }, miss
     getIsServer = function() return server end }
 local listeners = {}
 function addModEventListener(l) listeners[#listeners + 1] = l end
-InputAction = { EARTHWORKS_OFFSET_UP = "up", EARTHWORKS_OFFSET_DOWN = "down", EARTHWORKS_MENU = "menu", MENU_BACK = "back" }
+InputAction = { EARTHWORKS_TERRA_OFFSET_UP = "up", EARTHWORKS_TERRA_OFFSET_DOWN = "down", EARTHWORKS_TERRA_MENU = "menu", MENU_BACK = "back" }
 Input = { MOUSE_BUTTON_LEFT = 1, MOUSE_BUTTON_WHEEL_UP = 4, MOUSE_BUTTON_WHEEL_DOWN = 5 }
 GS_PRIO_HIGH = 2
 local contexts, cursor, menuEvents = { "VEHICLE" }, false, {}
@@ -112,7 +115,7 @@ g_inputBinding = {
 local clock = 100
 function getTimeSec() return clock end
 -- modSettings in het geheugen; vooraf een bestand met deels foute waarden
-local store = { ["profiel/modSettings/FS25_0_Earthworks.xml"] = {
+local store = { ["profiel/modSettings/FS25_0_EarthWorks_Terra.xml"] = {
     ["earthworks.layout"] = "2", ["earthworks.slot1"] = "view3d", ["earthworks.slot2"] = "onzin", ["earthworks.greenAbove"] = "0.034", ["earthworks.greenBelow"] = "-5",
     ["earthworks.view3dYaw"] = "400", ["earthworks.view3dTilt"] = "5", ["earthworks.view3dZoom"] = "x", ["earthworks.planZoom"] = "9",
     ["earthworks.beepVolume"] = "5", ["earthworks.guidePoint"] = "onzin", ["earthworks.beep"] = "true", ["earthworks.overcut"] = "ja",
@@ -138,36 +141,66 @@ SpecializationUtil = {
     registerEventListener = function(_, name, class) assert(type(class[name]) == "function", "geen functie " .. name) end,
 }
 
--- EarthAssist (namaak, met de echte letter-maten) ---------------------------------------------------------------------
-dofile(EA .. "scripts/EarthAssistFontData.lua")
+-- TerraFarm (namaak) en de letters van de mod zelf -------------------------------------------------------------------
+dofile(MOD .. "scripts/EarthworksFontData.lua")
 local function inside(x, z, x0, z0, x1, z1) return x >= x0 and x <= x1 and z >= z0 and z <= z1 end
-local designs = {
-    { id = "EA:1", name = "WBB Alignment", kind = "vlak", selected = true,
-      outline = { { x = -11, z = 2.5 }, { x = 11, z = 2.5 }, { x = 11, z = 21 }, { x = -11, z = 21 } },
-      heightAt = function(x, z) if inside(x, z, -11, 2.5, 11, 21) then return 99.2 + 0.02 * x end return nil end },
-    { id = "EA:2", name = "Bouwput", kind = "bouwput",
-      outline = { { x = 14, z = -6 }, { x = 30, z = -6 }, { x = 30, z = 9 }, { x = 14, z = 9 } },
-      bottom = { { x = 17, z = -3 }, { x = 27, z = -3 }, { x = 27, z = 6 }, { x = 17, z = 6 } },
-      heightAt = function(x, z) if inside(x, z, 14, -6, 30, 9) then return 98 end return nil end },
+-- een polygoon zoals TerraFarm hem heeft: points = { x, y, z }, getDeformationParams geeft de hoogte binnen het gebied
+local function polygon(uniqueId, name, x0, z0, x1, z1, heightAt)
+    return { uniqueId = uniqueId, name = name, className = "LandscapingAreaPolygon",
+        points = { { x0, 0, z0 }, { x1, 0, z0 }, { x1, 0, z1 }, { x0, 0, z1 } },
+        getDeformationParams = function(_, x, _, z) if inside(x, z, x0, z0, x1, z1) then return true, heightAt(x, z) end return false end }
+end
+-- een pad van twee punten zoals TerraFarm hem maakt: in de lengte lineair, binnen de halve breedte
+local function path(area)
+    area.buildParallelLines = function(a)
+        local p, q = a.points[1], a.points[2]
+        local l = math.sqrt((q[1] - p[1]) ^ 2 + (q[3] - p[3]) ^ 2)
+        local nx, nz = -(q[3] - p[3]) / l * a.width / 2, (q[1] - p[1]) / l * a.width / 2
+        return { { p[1] + nx, p[2], p[3] + nz }, { q[1] + nx, q[2], q[3] + nz } }, { { p[1] - nx, p[2], p[3] - nz }, { q[1] - nx, q[2], q[3] - nz } }
+    end
+    area.getDeformationParams = function(a, x, _, z)
+        local p, q = a.points[1], a.points[2]
+        local dx, dz = q[1] - p[1], q[3] - p[3]
+        local t = math.clamp(((x - p[1]) * dx + (z - p[3]) * dz) / (dx * dx + dz * dz), 0, 1)
+        local ex, ez = x - (p[1] + dx * t), z - (p[3] + dz * t)
+        if ex * ex + ez * ez > (a.width / 2) ^ 2 then return false end
+        return true, p[2] + (q[2] - p[2]) * t
+    end
+    return area
+end
+local areas = {
+    polygon("1", "WBB Alignment", -11, 2.5, 11, 21, function(x) return 99.2 + 0.02 * x end),
+    polygon("2", "Bouwput", 14, -6, 30, 9, function() return 98 end),
+    { uniqueId = "3", name = "Half", className = "LandscapingAreaPolygon", points = {}, getDeformationParams = function() return false end }, -- nog niet klaar
 }
+local manager = { full = false,
+    getAreas = function(self) local list = {} for _, a in ipairs(areas) do list[#list + 1] = a end return list end,
+    getAreaByUniqueId = function(self, id) for _, a in ipairs(areas) do if a.uniqueId == id then return a end end return nil end,
+    createArea = function(self, className)
+        if self.full then return nil end
+        assert(className == "LandscapingAreaPath", "onbekend soort gebied: " .. tostring(className))
+        return path({ uniqueId = "new" .. #areas, className = className, points = {}, width = 4 })
+    end,
+    registerArea = function(self, area) areas[#areas + 1] = area end,
+}
+_G["FS25_0_TerraFarm"] = { g_landscapingManager = manager }
+-- de bak (een aangekoppeld werktuig) met de werkrand van TerraFarm. Waar de snijkant is, zegt tf.scan(): de nodes van de
+-- werkrand lezen hun plek daaruit; zonder snijkant (of met een fout) geeft getWorldTranslation een fout, net als een
+-- werkrand die er niet (meer) is.
 local edge = { center = { 0, 98.65, 6 }, left = { 0.75, 98.67, 6 }, right = { -0.75, 98.63, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 }
 local scans = 0
-local env = {
-    EarthAssistFontData = EarthAssistFontData, EarthAssistFont = { MOD_DIR = EA },
-    EarthAssistBucket = { scanVehicle = function(vehicle) scans = scans + 1 return { bucket = { name = "Bucket02" }, edge = edge } end },
-    EarthAssistDesign = { forOtherMods = function() return designs end, list = { { id = 1 }, { id = 2 } }, selected = 1,
-        select = function(dir) local D = _G["FS25_0_EarthAssist"].EarthAssistDesign D.selected = (D.selected - 1 + dir) % #D.list + 1 end,
-        toLevel = function(y) return y - 100 end,
-        create = function(kind, x, z, yaw)
-            local D = _G["FS25_0_EarthAssist"].EarthAssistDesign
-            local d = { id = #D.list + 1, kind = kind, x = x, z = z, yaw = yaw, length = 10, slopeL = 0 }
-            D.list[#D.list + 1], D.selected = d, #D.list + 1
-            return d
-        end,
-        setValue = function(d, key, value) d[key] = math.floor(value * 100 + 0.5) / 100 return d[key] end,
-        setName = function(d, name) d.name = name end },
-}
-_G["FS25_0_EarthAssist"] = env
+local tf = { scan = function() return { bucket = { name = "Bucket02" }, edge = edge } end }
+local bucket = { configFileName = "bucket.xml", spec_machine = { enabled = true, inputAreaId = "1", inputAreaEnabled = false,
+    workArea = { rootNode = { edge = "center" }, areaNodes = { { edge = "left" }, { edge = "right" } }, width = 1.5 } },
+    setMachineInputAreaId = function(self, id) self.spec_machine.inputAreaId = id end,
+    setIsMachineInputAreaEnabled = function(self, on) self.spec_machine.inputAreaEnabled = on end }
+function scanned(key)
+    if key == "center" then scans = scans + 1 end
+    local s = tf.scan()
+    return assert(s.edge, "geen bak")[key]
+end
+-- de winkel kent de bak onder de naam die tf.scan() geeft
+g_storeManager = { getItemByXMLFilename = function(_, file) return file == "bucket.xml" and { name = tf.scan().bucket.name } or nil end }
 
 -- het voertuig -------------------------------------------------------------------------------------------------------
 local XML = { ["vehicle.earthworks#mainScreenNode"] = screenNode, ["vehicle.earthworks#offScreenNode"] = { pos = { 0, 0, 0 } } }
@@ -177,7 +210,7 @@ local vehicle = {
     xmlFile = { getValue = function(_, path, default) local v = XML[path] if v == nil then return default end return v end },
     getIsMotorStarted = function() return motor end, getIsEntered = function() return true end,
     spec_enterable = { activeCamera = { isInside = true } },
-    clearActionEventsTable = function() end,
+    clearActionEventsTable = function() end, getChildVehicles = function(self) return { self, bucket } end,
     addActionEvent = function(_, _, action, _, callback, _, _, _, _, state) assert(type(callback) == "function") return true, action .. tostring(state) end,
 }
 
@@ -267,15 +300,19 @@ local ok, err = xpcall(function()
 
     -- meten
     m = Earthworks.measure(vehicle)
-    assert(m.design == designs[1] and m.shown == designs[1] and m.name == "Bucket02")
-    -- de naam van de bak: de winkelnaam zonder merk; zonder winkel-item de naam van EarthAssist
-    local scanBefore = env.EarthAssistBucket.scanVehicle
-    env.EarthAssistBucket.scanVehicle = function() return { bucket = { name = "Pladdet Afwerkbak", veh = { configFileName = "bak.xml" } }, edge = edge } end
-    g_storeManager = { getItemByXMLFilename = function(_, file) return file == "bak.xml" and { name = "Afwerkbak" } or nil end }
+    assert(m.design.id == "TF:1" and m.shown.id == "TF:1" and m.name == "Bucket02", "meten: " .. tostring(m.design and m.design.id) .. " " .. tostring(m.name))
+    assert(#m.designs == 2, "een half gebied staat in de lijst: " .. #m.designs)
+    -- de naam van de bak: de winkelnaam zonder maat; zonder winkel-item, of als de machine zelf de werkrand heeft, geen naam
+    local shop = g_storeManager
+    g_storeManager = { getItemByXMLFilename = function() return { name = "Afwerkbak 2000 mm" } end }
     assert(Earthworks.measure(vehicle).name == "Afwerkbak", "niet de winkelnaam van de bak")
     g_storeManager = { getItemByXMLFilename = function() return nil end }
-    assert(Earthworks.measure(vehicle).name == "Pladdet Afwerkbak", "zonder winkel-item geen naam van EarthAssist")
-    g_storeManager, env.EarthAssistBucket.scanVehicle = nil, scanBefore
+    assert(Earthworks.measure(vehicle).name == "", "zonder winkel-item toch een naam")
+    g_storeManager = shop
+    vehicle.getChildVehicles = function(self) return { self } end
+    vehicle.spec_machine = bucket.spec_machine
+    assert(Earthworks.measure(vehicle).name == "", "de naam van de machine als bak")
+    vehicle.spec_machine, vehicle.getChildVehicles = nil, function(self) return { self, bucket } end
     for raw, want in pairs({ ["Afwerkbak 2000 mm"] = "Afwerkbak", ["Slotenbak (1,8m)"] = "Slotenbak", ["Dieplepel 60cm"] = "Dieplepel",
                              ["AfwerkbakCW30"] = "AfwerkbakCW30", ["Bak 2.5 m breed"] = "Bak breed", ["2000mm"] = "2000mm" }) do
         assert(Earthworks.plainName(raw) == want, "plainName(" .. raw .. ") = " .. Earthworks.plainName(raw))
@@ -328,7 +365,7 @@ local ok, err = xpcall(function()
     -- 5. buiten elk ontwerp: de naam van het gekozen ontwerp, geen waarden
     edge.center, edge.left, edge.right = { 0, 100.5, -8 }, { -0.75, 100.5, -8 }, { 0.75, 100.5, -8 }
     m = Earthworks.measure(vehicle)
-    assert(m.design == nil and m.shown == designs[1] and m.cut.center == nil)
+    assert(m.design == nil and m.shown.id == "TF:1" and m.cut.center == nil)
     Earthworks.onDraw(vehicle)
 
     -- 6. de bak recht boven de machine, snijkant rechtop, debug-rand
@@ -336,11 +373,15 @@ local ok, err = xpcall(function()
     spec.screen.debug = true
     Earthworks.onDraw(vehicle)
 
-    -- 7. EarthAssist herkent geen bak, en geeft een fout
-    env.EarthAssistBucket.scanVehicle = function() return { reason = "Geen herkende bak aan deze machine." } end
+    -- 7. geen TerraFarm-machine, een werkrand zonder plek, en een fout
+    vehicle.getChildVehicles = function(self) return { self } end
+    assert(Earthworks.measure(vehicle) == nil, "meten zonder TerraFarm-machine")
+    Earthworks.onDraw(vehicle)
+    vehicle.getChildVehicles = function(self) return { self, bucket } end
+    tf.scan = function() return { reason = "Geen herkende bak aan deze machine." } end
     assert(Earthworks.measure(vehicle) == nil)
     Earthworks.onDraw(vehicle)
-    env.EarthAssistBucket.scanVehicle = function() error("stuk") end
+    tf.scan = function() error("stuk") end
     assert(Earthworks.measure(vehicle) == nil)
     Earthworks.onDraw(vehicle)
 
@@ -376,7 +417,7 @@ local ok, err = xpcall(function()
     end
     -- 8b. de Volvo (1,2): het oude beeld over de volle breedte, in het midden met zwart erboven en eronder.
     -- Met een bak boven het doel (CUT), zodat de rode pijlen in het plaatje staan.
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak 2000 mm" }, edge = { center = { 0, 99.5, 6 }, left = { 0.75, 99.52, 6 }, right = { -0.75, 99.48, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     local r = glassCase(1.2)
@@ -398,7 +439,7 @@ local ok, err = xpcall(function()
     spec.screen.corners = { { pos = { 0.4 - SW / 2, 101.6 + SH / 2, 1.2 } }, { pos = { 0.4 + SW / 2, 101.6 + SH / 2, 1.2 } }, { pos = { 0.4 - SW / 2, 101.6 - SH / 2, 1.2 } } }
 
     -- 8d. de snijkant op hoogte (0,30 lager dan bij 8b): de streepjes onderaan groen, geen rode of blauwe driehoek
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 99.2, 6 }, left = { 0.75, 99.22, 6 }, right = { -0.75, 99.18, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     spec.screen.frameDone = false
@@ -420,7 +461,7 @@ local ok, err = xpcall(function()
     save("draws_hoogte.txt")
 
     -- 8e. long reach: de bak op 14 m. De aanzichten reiken dan verder, zodat de bak in het zijaanzicht staat.
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 97, 14 }, left = { 0.75, 97, 14 }, right = { -0.75, 97, 14 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     draws = {}
@@ -435,7 +476,7 @@ local ok, err = xpcall(function()
     -- de arm ingetrokken (bak op 5 m): hij houdt zijn lengte en knikt, in plaats van te krimpen
     local long = spec.arm.length
     assert(long > 13, "de arm groeit niet mee met de long reach: " .. long)
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 99, 5 }, left = { 0.75, 99, 5 }, right = { -0.75, 99, 5 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     draws = {}
@@ -453,7 +494,7 @@ local ok, err = xpcall(function()
     defaults()
 
     -- 8g. elke indeling met elk aanzicht in elk vak, ook 3D; een bak boven het doel op 6 m
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 99.5, 6 }, left = { 0.75, 99.52, 6 }, right = { -0.75, 99.48, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     -- elke soort machine: een model met nette normalen, en getekend in het zij- en 3D-aanzicht
@@ -474,15 +515,15 @@ local ok, err = xpcall(function()
         log("%s: %d vlakken", machine, #faces)
     end
     -- de wiellader met een laadbak voor zich, de tanden vooruit, en een knik naar rechts
-    local scan = env.EarthAssistBucket.scanVehicle
-    env.EarthAssistBucket.scanVehicle = function()
+    local scan = tf.scan
+    tf.scan = function()
         return { bucket = { name = "Laadbak" }, edge = { center = { 1.6, 99.1, 6.2 }, left = { 0.3, 99.1, 6.5 }, right = { 2.9, 99.1, 5.9 }, forward = { 0.25, 0, 0.97 }, width = 2.7 } }
     end
     Scr.settings.layout, Scr.settings.slots = 2, { "view3d", "profile", "section" }
     draws = {}
     Earthworks.onDraw(vehicle)
     save("draws_lader.txt")
-    env.EarthAssistBucket.scanVehicle = scan
+    tf.scan = scan
     vehicle.spec_earthworks.machine = "wheeledExcavator"
     draws = {}
     Earthworks.onDraw(vehicle)
@@ -523,7 +564,7 @@ local ok, err = xpcall(function()
     assert(interval(0.1) == Scr.BEEP.above and interval(0.01) == Scr.BEEP.on and interval(-0.1) == Scr.BEEP.below
         and interval(-0.1, true) == Scr.BEEP.overcut and interval(0.6) == nil and interval(nil) == nil, "het ritme van de piepjes klopt niet")
     -- piepen op het glas: de bak 10 cm te hoog, dan na 0,25 s weer
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 99.3, 6 }, left = { 0.75, 99.32, 6 }, right = { -0.75, 99.28, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     Earthworks.onDraw(vehicle)
@@ -541,7 +582,7 @@ local ok, err = xpcall(function()
     end
     defaults()
     -- te diep: de rechterkant van de bak 10 cm onder het doel; een rode rand met TE DIEP
-    env.EarthAssistBucket.scanVehicle = function()
+    tf.scan = function()
         return { bucket = { name = "Afwerkbak" }, edge = { center = { 0, 99.2, 6 }, left = { 0.75, 99.25, 6 }, right = { -0.75, 99.08, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
     end
     clock = 100
@@ -561,7 +602,7 @@ local ok, err = xpcall(function()
     assert(count == 5 and Earthworks.mapCount == 5 and Earthworks.map[-2][2] == 100.05, "de kaart vult verkeerd: " .. Earthworks.mapCount)
     -- bewaren bij het opslaan van het spel, en weer laden
     SavegameController.onSaveComplete(nil, Savegame.ERROR_OK)
-    assert(xmlFiles["savegame1/earthworks.xml"] ~= nil, "de kaart wordt niet bewaard bij het opslaan")
+    assert(xmlFiles["savegame1/earthworks_terra.xml"] ~= nil, "de kaart wordt niet bewaard bij het opslaan")
     Earthworks.map = nil
     assert(Earthworks.getMap()[1][2] == 100.05 and Earthworks.mapCount == 5, "de bewaarde kaart komt niet terug")
     -- een stuk bak over het doel heen: in het bovenaanzicht groene (op hoogte) en rode vakjes
@@ -584,7 +625,7 @@ local ok, err = xpcall(function()
         for _, l in ipairs(listeners) do if l[name] ~= nil then l[name](l, ...) end end
     end
     Earthworks.actionEventMenu(vehicle)
-    assert(Scr.menu ~= nil and g_inputBinding:getContextName() == "EARTHWORKS_MENU" and cursor == true, "het menu gaat niet open")
+    assert(Scr.menu ~= nil and g_inputBinding:getContextName() == "EARTHWORKS_TERRA_MENU" and cursor == true, "het menu gaat niet open")
     draws = {}
     listen("draw")
     assert(#draws > 300 and #Scr.menu.hits >= 5, "het menu tekent niet")
@@ -739,15 +780,17 @@ local ok, err = xpcall(function()
     assert(math.abs(Scr.settings.zooms.profile - 0.5 / 0.9) < 1e-9, "uitzoomen: " .. Scr.settings.zooms.profile)
     Scr.settings.layout, Scr.settings.slots = 1, { "view3d", "section", "profile" }
     listen("draw")
-    -- de naam: het gebied kiezen (ook in EarthAssist), daarna weer automatisch
+    -- de naam: het gebied kiezen (ook als werkgebied van de TerraFarm-bak), daarna weer automatisch
     click("open", "name")
     assert(Scr.menu.popup == "name", "klik op de naam opent de lijst niet")
     draws = {}
     listen("draw")
     save("draws_menu_lijst.txt")
-    click("pick", "EA:2")
-    assert(Earthworks.pinned == "EA:2" and env.EarthAssistDesign.selected == 2 and Scr.menu.popup == nil, string.format("Bouwput kiezen werkt niet: %s %s %s", tostring(Earthworks.pinned), tostring(env.EarthAssistDesign.selected), tostring(Scr.menu.popup)))
-    assert(Earthworks.measure(vehicle).design.id == "EA:2", "het scherm rekent niet met het gekozen gebied")
+    local sm = bucket.spec_machine
+    click("pick", "TF:2")
+    assert(Earthworks.pinned == "TF:2" and sm.inputAreaId == "2" and sm.inputAreaEnabled == true and Scr.menu.popup == nil,
+        string.format("Bouwput kiezen werkt niet: %s %s %s %s", tostring(Earthworks.pinned), tostring(sm.inputAreaId), tostring(sm.inputAreaEnabled), tostring(Scr.menu.popup)))
+    assert(Earthworks.measure(vehicle).design.id == "TF:2", "het scherm rekent niet met het gekozen gebied")
     listen("draw")
     click("open", "name")
     listen("draw")
@@ -757,8 +800,8 @@ local ok, err = xpcall(function()
     click("open", "name")
     listen("draw")
     click("pick", nil)
-    assert(Earthworks.pinned == nil and env.EarthAssistDesign.selected == 2, "automatisch kiezen werkt niet")
-    assert(Earthworks.measure(vehicle).design.id == "EA:1", "automatisch rekent niet met het ontwerp onder de bak")
+    assert(Earthworks.pinned == nil and sm.inputAreaId == "2", "automatisch kiezen werkt niet")
+    assert(Earthworks.measure(vehicle).design.id == "TF:1", "automatisch rekent niet met het ontwerp onder de bak")
     -- het poppetje: de taal (Engels terug rond naar Duits); de vensters hierna zijn Duits
     listen("draw")
     click("open", "lang")
@@ -805,9 +848,9 @@ local ok, err = xpcall(function()
     save("draws_menu_kaart.txt")
     click("do", "clearMap")
     assert(Earthworks.mapCount == 0 and Scr.menu.message == "KAART GEWIST", "de kaart wordt niet gewist")
-    -- het rondje: A en B met de bak, de lijn ertussen, en ontwerpen in EarthAssist
+    -- het rondje: A en B met de bak, de lijn ertussen, en paden in TerraFarm
     local function bucketAt(x, y, z)
-        env.EarthAssistBucket.scanVehicle = function()
+        tf.scan = function()
             return { bucket = { name = "Afwerkbak" }, edge = { center = { x, y, z }, left = { x + 0.75, y, z }, right = { x - 0.75, y, z }, forward = { 0, -0.5, -0.866 }, width = 1.5 } }
         end
         listen("draw")
@@ -825,21 +868,23 @@ local ok, err = xpcall(function()
     draws = {}
     listen("draw")
     save("draws_menu_punten.txt")
-    local D = env.EarthAssistDesign
+    local function near(p, x, y, z) return math.abs(p[1] - x) < 1e-9 and math.abs(p[2] - y) < 1e-9 and math.abs(p[3] - z) < 1e-9 end
     click("do", "slopeAB")
-    local made = D.list[#D.list]
-    assert(made.kind == "vlak" and made.x == 0 and made.z == 4 and made.yaw == 0 and made.length == 10 and made.slopeL == 5
-        and math.abs(made.level + 0.8) < 1e-9 and made.name == "Gefälle A-B" and Earthworks.pinned == "EA:" .. made.id
-        and Scr.menu.message == "HELLING A-B GEMAAKT", "helling A-B in EarthAssist klopt niet")
+    local made = areas[#areas]
+    assert(made.className == "LandscapingAreaPath" and #made.points == 2 and near(made.points[1], 0, 99.2, 4) and near(made.points[2], 0, 99.7, 14)
+        and made.width == 10 and made.name == "Gefälle A-B" and Earthworks.pinned == "TF:" .. made.uniqueId and sm.inputAreaId == made.uniqueId
+        and Scr.menu.message == "HELLING A-B GEMAAKT", "helling A-B in TerraFarm klopt niet: " .. tostring(Scr.menu.message))
+    assert(math.abs(Earthworks.measure(vehicle).design.heightAt(0, 9) - 99.45) < 1e-9, "het scherm rekent niet met de nieuwe helling")
     listen("draw")
-    server = false
+    manager.full = true
+    local count = #areas
     click("do", "levelHere")
-    assert(Scr.menu.message == "ALLEEN DE HOST" and D.list[#D.list] == made, "een client maakt een ontwerp")
+    assert(Scr.menu.message == "DE LIJST IS VOL" and #areas == count, "een volle lijst: " .. tostring(Scr.menu.message))
     listen("draw")
-    server = true
+    manager.full = false
     click("do", "levelHere")
-    made = D.list[#D.list]
-    assert(made.name == "Ebene hier" and made.slopeL == 0 and math.abs(made.level + 0.6) < 1e-9 and made.z < 9, "vlak hier klopt niet")
+    made = areas[#areas]
+    assert(made.name == "Ebene hier" and made.points[1][2] == 99.4 and made.points[2][2] == 99.4 and made.points[1][3] < 9, "vlak hier klopt niet")
     listen("draw")
     for _, f in ipairs({ "clearPoints", "slopeAB", "pointA" }) do -- de andere meldingen, ook in beeld
         click("do", f)
@@ -849,7 +894,7 @@ local ok, err = xpcall(function()
     -- naast het scherm klikken sluit het menu
     listen("mouseEvent", 0.01, 0.5, true, false, Input.MOUSE_BUTTON_LEFT)
     assert(Scr.menu == nil and g_inputBinding:getContextName() == "VEHICLE" and cursor == false, "het menu sluit niet netjes")
-    local saved = store["profiel/modSettings/FS25_0_Earthworks.xml"]
+    local saved = store["profiel/modSettings/FS25_0_EarthWorks_Terra.xml"]
     assert(saved["earthworks.layout"] == "1" and saved["earthworks.slot1"] == "view3d" and saved["earthworks.greenAbove"] == "0.03"
         and saved["earthworks.greenBelow"] == "0.00" and saved["earthworks.view3dYaw"] == string.format("%.1f", yaw)
         and saved["earthworks.view3dZoom"] == "0.90" and saved["earthworks.sectionZoom"] == "0.50" and saved["earthworks.beep"] == "true" and saved["earthworks.beepVolume"] == "0.8"
@@ -873,13 +918,13 @@ local ok, err = xpcall(function()
     defaults()
     log("menu: openen, klikken, muiswiel, sluiten en bewaren werken")
 
-    -- 9. zonder EarthAssist: geen tekst, geen fout
-    _G["FS25_0_EarthAssist"] = nil
+    -- 9. zonder TerraFarm: geen tekst, geen fout
+    _G["FS25_0_TerraFarm"] = nil
     for _, l in ipairs(listeners) do l:deleteMap() end
     draws = {}
     Earthworks.onDraw(vehicle)
-    assert(#draws > 50, "zonder EarthAssist wordt er niets meer getekend")
-    log("zonder EarthAssist: %d overlays, geen fout", #draws)
+    assert(#draws > 50, "zonder TerraFarm wordt er niets meer getekend")
+    log("zonder TerraFarm: %d overlays, geen fout", #draws)
 
     -- 10. van buitenaf: het werkscherm in een hoek (standaard rechtsonder, 28 % breed); uit = niets
     draws = {}
@@ -898,7 +943,7 @@ local ok, err = xpcall(function()
     defaults()
     Earthworks.onStopMotor(vehicle)
     assert(spec.on == false and screenNode.visible == false and spec.loggedIn == false, "motor uit: scherm uit en uitgelogd")
-    log("EarthAssist %d keer om de bak gevraagd", scans)
+    log("TerraFarm %d keer om de snijkant gevraagd", scans)
 
     -- 11. talen: alles wat in het Engels of Duits op het scherm kwam is vertaald, behalve namen
     local names = {}
@@ -906,7 +951,7 @@ local ok, err = xpcall(function()
     table.sort(names)
     log("onvertaald (namen): %s", table.concat(names, " | "))
     local allowed = { ["Trimble Earthworks"] = true, ENGLISH = true, NEDERLANDS = true, DEUTSCH = true, OK = true, -- en de namen hier
-        AFWERKBAK = true, BUCKET02 = true, LAADBAK = true, Bouwput = true, ["WBB Alignment"] = true }
+        AFWERKBAK = true, BUCKET02 = true, LAADBAK = true, Bouwput = true, ["WBB Alignment"] = true, ["Ebene hier"] = true, ["Gefälle A-B"] = true }
     for _, str in ipairs(names) do
         assert(allowed[str], "niet vertaald: " .. str)
     end

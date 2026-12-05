@@ -6,25 +6,28 @@
 -- Vanuit de cabine wordt het scherm als lichtgevende laag getekend (scripts/EarthworksScreen.lua), net als bij
 -- LoadAssist.
 --
--- De mod meet zelf niets in: de snijkant, de ontwerpen en de letters komen uit EarthAssist (FS25_0_EarthAssist). Een bak
--- die EarthAssist herkent, werkt dus meteen. Het ontwerp is het ontwerp onder het midden van de snijkant (liggen er
--- meer, dan het diepste, net als bij het graven).
+-- De mod meet zelf niets in: de snijkant en de ontwerpen komen uit TerraFarm (FS25_0_TerraFarm). De snijkant is de
+-- werkrand van de TerraFarm-machine (de graafmachine zelf of de aangekoppelde bak), de ontwerpen zijn de gebieden van
+-- TerraFarm (polygonen en paden). Het ontwerp is het gebied onder het midden van de snijkant (liggen er meer, dan het
+-- diepste). De letters (Archivo) zitten in de mod zelf.
 --
 -- Met de menutoets gaat het scherm groot open, met de keuze van de vakken, de aanzichten en de grenzen voor groen.
 --
--- Alles gebeurt bij de speler zelf: er gaat niets over het netwerk. De keuzes uit het menu staan in
--- modSettings/FS25_0_Earthworks.xml (voor alle savegames); de offset wordt niet bewaard.
+-- Alles gebeurt bij de speler zelf: er gaat niets over het netwerk (behalve wat TerraFarm zelf verstuurt als je een
+-- gebied kiest of maakt). De keuzes uit het menu staan in modSettings/FS25_0_EarthWorks_Terra.xml (voor alle
+-- savegames); de offset wordt niet bewaard.
 -- De XML-attributen staan in README.md.
 -- =====================================================================================================================
 
 Earthworks = {}
-Earthworks.MOD_NAME = g_currentModName or "FS25_0_Earthworks"
+Earthworks.MOD_NAME = g_currentModName or "FS25_0_EarthWorks_Terra"
 Earthworks.SPEC_KEY = string.format("spec_%s.earthworks", Earthworks.MOD_NAME)
-Earthworks.EARTHASSIST = "FS25_0_EarthAssist"
+Earthworks.TERRAFARM = "FS25_0_TerraFarm"
 
 Earthworks.OFFSET_STEP   = 0.05 -- m per toetsdruk
 Earthworks.OFFSET_MAX    = 5    -- m
-Earthworks.DESIGN_TIME   = 500  -- ms: zo lang blijft de lijst met ontwerpen van EarthAssist geldig
+Earthworks.DESIGN_TIME   = 500  -- ms: zo lang blijft de lijst met gebieden van TerraFarm geldig
+Earthworks.PATH_WIDTH    = 10   -- m: zo breed wordt een pad dat het menu in TerraFarm maakt
 Earthworks.SCREEN_ASPECT = 571 / 365 -- breedte / hoogte van het werkscherm
 
 Earthworks.designs, Earthworks.designTime = {}, -math.huge
@@ -168,8 +171,8 @@ function Earthworks:onRegisterActionEvents(isActiveForInput, isActiveForInputIgn
     if not isActiveForInputIgnoreSelection then
         return
     end
-    local actions = { EARTHWORKS_OFFSET_UP = { Earthworks.actionEventOffset, 1 }, EARTHWORKS_OFFSET_DOWN = { Earthworks.actionEventOffset, -1 },
-                      EARTHWORKS_MENU = { Earthworks.actionEventMenu } }
+    local actions = { EARTHWORKS_TERRA_OFFSET_UP = { Earthworks.actionEventOffset, 1 }, EARTHWORKS_TERRA_OFFSET_DOWN = { Earthworks.actionEventOffset, -1 },
+                      EARTHWORKS_TERRA_MENU = { Earthworks.actionEventMenu } }
     for action, call in pairs(actions) do
         if InputAction[action] ~= nil then
             local _, id = self:addActionEvent(spec.actionEvents, InputAction[action], self, call[1], false, true, false, true, call[2])
@@ -195,74 +198,154 @@ function Earthworks.actionEventOffset(self, actionName, inputValue, direction)
 end
 
 -- =====================================================================================================================
--- METEN: de snijkant en de ontwerpen uit EarthAssist. Een fout in EarthAssist houdt Earthworks niet tegen.
+-- METEN: de snijkant en de ontwerpen uit TerraFarm. Een fout in TerraFarm houdt Earthworks niet tegen.
 -- =====================================================================================================================
--- De mod-omgeving van EarthAssist, of nil als die er niet (meer zo) is
-function Earthworks.earthAssist()
-    local env = _G[Earthworks.EARTHASSIST]
-    if type(env) == "table" and type(env.EarthAssistBucket) == "table" and type(env.EarthAssistDesign) == "table"
-        and type(env.EarthAssistBucket.scanVehicle) == "function" and type(env.EarthAssistDesign.forOtherMods) == "function" then
-        return env
+-- De gebiedenlijst van TerraFarm (g_landscapingManager in de mod-omgeving van TerraFarm), of nil als die er niet (meer
+-- zo) is
+function Earthworks.terraFarm()
+    local env = _G[Earthworks.TERRAFARM]
+    local mgr = type(env) == "table" and env.g_landscapingManager or nil
+    if type(mgr) == "table" and type(mgr.getAreas) == "function" and type(mgr.getAreaByUniqueId) == "function" then
+        return mgr
     end
     return nil
 end
 
--- De ontwerpen (EarthAssistDesign.forOtherMods: name, outline, bottom, heightAt, selected). EarthAssist bouwt die lijst
--- elke keer opnieuw op, dus Earthworks vraagt hem hooguit twee keer per seconde.
-function Earthworks.getDesigns(ea)
+-- De TerraFarm-machine met een werkrand: de machine zelf of een aangekoppelde bak. Een die aan staat gaat voor.
+-- Geeft het voertuig en zijn werkrand (MachineWorkArea), of nil.
+function Earthworks.machineOf(self)
+    local list = { self }
+    if type(self.getChildVehicles) == "function" then
+        local ok, children = pcall(self.getChildVehicles, self)
+        for _, v in ipairs(ok and type(children) == "table" and children or {}) do
+            list[#list + 1] = v
+        end
+    end
+    local first, firstArea = nil, nil
+    for _, v in ipairs(list) do
+        local spec = type(v) == "table" and v.spec_machine or nil
+        local w = type(spec) == "table" and spec.workArea or nil
+        if type(w) == "table" and w.rootNode ~= nil and type(w.areaNodes) == "table" and #w.areaNodes > 0 then
+            if spec.enabled then
+                return v, w
+            end
+            first, firstArea = first or v, firstArea or w
+        end
+    end
+    return first, firstArea
+end
+
+-- De snijkant uit de werkrand: left, center, right = { x, y, z } in de wereld; forward = waar de tanden heen wijzen.
+-- Links en rechts zoals de bestuurder ze ziet (van de machine naar de bak kijkend), zoals EarthAssist dat ook doet.
+function Earthworks.edgeOf(self, w)
+    local nodes = w.areaNodes
+    local c = { getWorldTranslation(w.rootNode) }
+    local l, r = { getWorldTranslation(nodes[1]) }, { getWorldTranslation(nodes[#nodes]) }
+    if #nodes == 1 then -- smaller dan 0,5 m: TerraFarm heeft dan alleen het midden
+        local half = (w.width or 0.4) * 0.5
+        local dx, dy, dz = localDirectionToWorld(w.rootNode, 1, 0, 0)
+        l = { c[1] - dx * half, c[2] - dy * half, c[3] - dz * half }
+        r = { c[1] + dx * half, c[2] + dy * half, c[3] + dz * half }
+    end
+    local root = self.rootVehicle or self
+    if root.rootNode ~= nil then
+        local mx, _, mz = getWorldTranslation(root.rootNode)
+        local ax, az = c[1] - mx, c[3] - mz
+        if (r[1] - l[1]) * -az + (r[3] - l[3]) * ax < 0 then -- rechts van de richting (ax, az) is (-az, ax)
+            l, r = r, l
+        end
+    end
+    return { left = l, center = c, right = r, forward = { localDirectionToWorld(w.rootNode, 0, 0, 1) } }
+end
+
+-- Een gebied van TerraFarm als ontwerp: id, uniqueId, name, outline ({ x, z }) en heightAt(x, z) (de hoogte waar
+-- TerraFarm naartoe graaft, of nil buiten het gebied). nil als het gebied (nog) niet klaar is.
+function Earthworks.design(area)
+    if type(area) ~= "table" or type(area.getDeformationParams) ~= "function" or type(area.points) ~= "table" then
+        return nil
+    end
+    local outline = {}
+    if area.className == "LandscapingAreaPath" then -- een pad: de twee zijlijnen die TerraFarm zelf tekent
+        local ok, one, two = pcall(area.buildParallelLines, area)
+        if ok and type(one) == "table" and type(two) == "table" then
+            for _, p in ipairs(one) do
+                outline[#outline + 1] = { x = p[1], z = p[3] }
+            end
+            for i = #two, 1, -1 do
+                outline[#outline + 1] = { x = two[i][1], z = two[i][3] }
+            end
+        end
+    else
+        for _, p in ipairs(area.points) do
+            outline[#outline + 1] = { x = p[1], z = p[3] }
+        end
+    end
+    if #outline < 3 then
+        return nil
+    end
+    return { id = "TF:" .. tostring(area.uniqueId), uniqueId = area.uniqueId, name = area.name or area.uniqueId, outline = outline,
+        heightAt = function(x, z)
+            -- shortcut: TerraFarm kiest bij kruisende paden het stuk dichtst bij de bak; hier dat bij het terrein
+            local y = (g_terrainNode ~= nil and g_terrainNode ~= 0) and getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z) or 0
+            local valid, targetY = area:getDeformationParams(x, y, z)
+            return valid and targetY or nil
+        end }
+end
+
+-- De ontwerpen, op naam gesorteerd (TerraFarm bewaart ze zonder vaste volgorde). Hooguit twee keer per seconde gevraagd.
+function Earthworks.getDesigns(mgr)
     local now = g_time or 0
     if now - Earthworks.designTime > Earthworks.DESIGN_TIME or now < Earthworks.designTime then
         local list = {}
-        local ok, all = pcall(ea.EarthAssistDesign.forOtherMods)
+        local ok, all = pcall(mgr.getAreas, mgr)
         if ok and type(all) == "table" then
-            for _, d in ipairs(all) do
-                if type(d) == "table" and type(d.outline) == "table" and type(d.heightAt) == "function" then
+            for _, area in ipairs(all) do
+                local ok2, d = pcall(Earthworks.design, area)
+                if ok2 and d ~= nil then
                     list[#list + 1] = d
                 end
             end
         end
+        table.sort(list, function(a, b)
+            local na, nb = string.lower(tostring(a.name)), string.lower(tostring(b.name))
+            return na ~= nb and na < nb or (na == nb and a.id < b.id)
+        end)
         Earthworks.designs, Earthworks.designTime = list, now
     end
     return Earthworks.designs
 end
 
--- Het gebied uit het menu: de id van een ontwerp van EarthAssist, of nil = automatisch (het ontwerp onder de bak).
--- Alleen voor deze speler en deze savegame.
+-- Het gebied uit het menu: de id van een gebied van TerraFarm ("TF:" .. uniqueId), of nil = automatisch (het gebied
+-- onder de bak). Alleen voor deze speler en deze savegame.
 Earthworks.pinned = nil
 
--- Kies een gebied (nil = automatisch). Een vast gebied wordt ook in EarthAssist gekozen, net als bladeren in zijn menu.
-function Earthworks.pickDesign(id)
+-- Kies een gebied (nil = automatisch). Een vast gebied wordt ook het werkgebied van de TerraFarm-machine (en aangezet),
+-- net als kiezen in het menu van TerraFarm.
+function Earthworks.pickDesign(id, vehicle)
     Earthworks.pinned = id
-    local ea = id ~= nil and Earthworks.earthAssist() or nil
-    local D = ea ~= nil and ea.EarthAssistDesign or nil
-    if D == nil or type(D.list) ~= "table" or type(D.select) ~= "function" or type(D.selected) ~= "number" then
+    Earthworks.designTime = -math.huge
+    local mgr = id ~= nil and Earthworks.terraFarm() or nil
+    local machine = (mgr ~= nil and vehicle ~= nil) and Earthworks.machineOf(vehicle) or nil
+    local uniqueId = string.sub(id or "", 4)
+    if machine == nil or type(machine.setMachineInputAreaId) ~= "function" or mgr:getAreaByUniqueId(uniqueId) == nil then
         return
     end
-    for i, d in ipairs(D.list) do
-        if type(d) == "table" and "EA:" .. tostring(d.id) == id then
-            pcall(D.select, i - D.selected)
-        end
+    pcall(machine.setMachineInputAreaId, machine, uniqueId)
+    if type(machine.setIsMachineInputAreaEnabled) == "function" then
+        pcall(machine.setIsMachineInputAreaEnabled, machine, true)
     end
-    Earthworks.designTime = -math.huge -- de lijst opnieuw vragen, met het nieuwe gekozen ontwerp
 end
 
 -- De hoogte van een ontwerp op (x, z) in de wereld, of nil buiten het ontwerp
 function Earthworks.heightAt(design, x, z)
     local ok, y = pcall(design.heightAt, x, z)
-    if ok and type(y) == "number" and y == y then
+    if ok and type(y) == "number" and y == y and math.abs(y) ~= math.huge then
         return y
     end
     return nil
 end
 
--- Wat het scherm nodig heeft, of nil zonder EarthAssist of zonder herkende bak:
---   edge     de snijkant van EarthAssist (left, center, right = { x, y, z } in de wereld; forward = waar de tanden heen wijzen)
---   name     de naam van de bak
---   designs  alle ontwerpen
---   design   het ontwerp onder het midden van de snijkant (of het gebied uit het menu), of nil
---   shown    het ontwerp waarvan de naam op het scherm staat (design, anders het in EarthAssist gekozen ontwerp)
---   cut      per punt (left, center, right) de hoogte boven het doel in meter (+ = CUT, - = FILL), of nil buiten het ontwerp
--- De naam van de bak zoals in de winkel, zonder merk (EarthAssist geeft merk + naam), of nil
+-- De naam van de bak zoals in de winkel, of nil
 function Earthworks.storeName(veh)
     if type(veh) ~= "table" or veh.configFileName == nil or g_storeManager == nil then
         return nil
@@ -278,18 +361,28 @@ function Earthworks.plainName(name)
     return plain ~= "" and plain or name
 end
 
+-- Wat het scherm nodig heeft, of nil zonder TerraFarm of zonder TerraFarm-machine:
+--   edge     de snijkant (left, center, right = { x, y, z } in de wereld; forward = waar de tanden heen wijzen)
+--   name     de naam van de bak
+--   designs  alle ontwerpen
+--   design   het ontwerp onder het midden van de snijkant (of het gebied uit het menu), of nil
+--   shown    het ontwerp waarvan de naam op het scherm staat (design, anders het werkgebied van de machine)
+--   cut      per punt (left, center, right) de hoogte boven het doel in meter (+ = CUT, - = FILL), of nil buiten het ontwerp
 function Earthworks.measure(self)
-    local ea = Earthworks.earthAssist()
-    if ea == nil then
+    local mgr = Earthworks.terraFarm()
+    if mgr == nil then
         return nil
     end
-    local ok, scan = pcall(ea.EarthAssistBucket.scanVehicle, self)
-    local edge = (ok and type(scan) == "table") and scan.edge or nil
-    if type(edge) ~= "table" or edge.left == nil or edge.right == nil or edge.center == nil or edge.forward == nil then
+    local ok, machine, work = pcall(Earthworks.machineOf, self)
+    if not ok or machine == nil then
         return nil
     end
-    local bucket = scan.bucket or {}
-    local m = { edge = edge, name = Earthworks.plainName(Earthworks.storeName(bucket.veh) or bucket.name or ""), designs = Earthworks.getDesigns(ea), cut = {} }
+    local ok2, edge = pcall(Earthworks.edgeOf, self, work)
+    if not ok2 or type(edge) ~= "table" then
+        return nil
+    end
+    local m = { edge = edge, name = Earthworks.plainName(machine ~= (self.rootVehicle or self) and Earthworks.storeName(machine) or ""), designs = Earthworks.getDesigns(mgr), cut = {} }
+    local selected = type(machine.spec_machine) == "table" and machine.spec_machine.inputAreaId or nil
     local lowest, pinned = nil, nil
     for _, d in ipairs(m.designs) do
         if Earthworks.pinned ~= nil and d.id == Earthworks.pinned then
@@ -299,7 +392,7 @@ function Earthworks.measure(self)
         if y ~= nil and (lowest == nil or y < lowest) then
             lowest, m.design = y, d
         end
-        if d.selected then
+        if selected ~= nil and d.uniqueId == selected then
             m.shown = d
         end
     end
@@ -317,14 +410,15 @@ function Earthworks.measure(self)
     return m
 end
 
+
 -- =====================================================================================================================
 -- KAART: waar de snijkant de grond raakte, per vakje de hoogte van de laatste keer. Het scherm kleurt dat tegen het
--- ontwerp (rood te hoog, groen op hoogte, blauw te laag). Bewaard in earthworks.xml in de map van de savegame.
+-- ontwerp (rood te hoog, groen op hoogte, blauw te laag). Bewaard in earthworks_terra.xml in de map van de savegame.
 -- =====================================================================================================================
 Earthworks.MAP_CELL  = 0.5    -- m: een vakje van de kaart
 Earthworks.MAP_MAX   = 200000 -- zoveel vakjes hoogstens (5 ha)
 Earthworks.MAP_TOUCH = 0.15   -- m: de snijkant raakt de grond als hij hoogstens zoveel boven het terrein zit
-Earthworks.MAP_FILE  = "earthworks.xml"
+Earthworks.MAP_FILE  = "earthworks_terra.xml"
 Earthworks.MAP_ROW   = 1000   -- zoveel vakjes per regel in het bestand
 Earthworks.map, Earthworks.mapCount = nil, 0 -- map[ix][iz] = hoogte; nil = nog niet uit de savegame geladen
 
@@ -439,26 +533,26 @@ function Earthworks.saveMap()
     end
 end
 
--- Achter het opslaan van het spel, één keer; het zoekt de functie pas bij het opslaan op (zoals EarthAssist)
+-- Achter het opslaan van het spel, één keer; het zoekt de functie pas bij het opslaan op
 if SavegameController ~= nil and SavegameController.onSaveComplete ~= nil and Utils ~= nil and Utils.appendedFunction ~= nil then
-    SavegameController.earthworksOnSave = function(errorCode)
+    SavegameController.earthworksTerraOnSave = function(errorCode)
         if Savegame == nil or errorCode == Savegame.ERROR_OK then
             Earthworks.saveMap()
         end
     end
-    if SavegameController.earthworksHooked ~= true then
+    if SavegameController.earthworksTerraHooked ~= true then
         SavegameController.onSaveComplete = Utils.appendedFunction(SavegameController.onSaveComplete, function(_, errorCode)
-            if SavegameController.earthworksOnSave ~= nil then
-                pcall(SavegameController.earthworksOnSave, errorCode)
+            if SavegameController.earthworksTerraOnSave ~= nil then
+                pcall(SavegameController.earthworksTerraOnSave, errorCode)
             end
         end)
-        SavegameController.earthworksHooked = true
+        SavegameController.earthworksTerraHooked = true
     end
 end
 
 -- =====================================================================================================================
 -- PUNTEN A EN B: met de bak aangetikt (alleen in het geheugen). Om te meten, om langs de lijn A-B te sturen en om een
--- hellend vlak van A naar B in EarthAssist te maken.
+-- hellend pad van A naar B in TerraFarm te maken.
 -- =====================================================================================================================
 Earthworks.points = {}
 
@@ -483,33 +577,28 @@ function Earthworks.lineOffset(x, z)
     return (x - a[1]) * -dz + (z - a[3]) * dx -- rechts van (dx, dz) is (-dz, dx), zoals op het scherm
 end
 
--- Een vlak in EarthAssist: begint op (x, z), loopt length m in de richting (dx, dz), op hoogte y (wereld) met slope %
--- afschot. Alleen de host, net als in EarthAssist. Het wordt meteen het gebied van het scherm. Geeft een fout terug, of nil.
-function Earthworks.makeDesign(x, y, z, dx, dz, length, slope, name)
-    local ea = Earthworks.earthAssist()
-    local D = ea ~= nil and ea.EarthAssistDesign or nil
-    if D == nil or type(D.create) ~= "function" or type(D.setValue) ~= "function" or type(D.toLevel) ~= "function" then
-        return "KAN NIET IN DEZE EARTHASSIST"
+-- Een pad in TerraFarm (PATH_WIDTH breed): begint op (x, y, z), loopt length m in de richting (dx, dz) met slope %
+-- afschot. TerraFarm stuurt het zelf naar de anderen. Het wordt meteen het gebied van het scherm en het werkgebied van
+-- de machine. Geeft een fout terug, of nil.
+function Earthworks.makeDesign(x, y, z, dx, dz, length, slope, name, vehicle)
+    local mgr = Earthworks.terraFarm()
+    if mgr == nil or type(mgr.createArea) ~= "function" or type(mgr.registerArea) ~= "function" then
+        return "KAN NIET IN DEZE TERRAFARM"
     end
-    if g_currentMission ~= nil and g_currentMission.getIsServer ~= nil and not g_currentMission:getIsServer() then
-        return "ALLEEN DE HOST"
-    end
-    local ok, d = pcall(function()
-        local d = D.create("vlak", x, z, math.atan2(dx, dz))
-        if d ~= nil then
-            D.setValue(d, "length", length)
-            D.setValue(d, "slopeL", slope)
-            D.setValue(d, "level", D.toLevel(y))
-            if type(D.setName) == "function" then
-                D.setName(d, name)
-            end
+    local ok, area = pcall(function()
+        local area = mgr:createArea("LandscapingAreaPath")
+        if area ~= nil then
+            area.points = { { x, y, z }, { x + dx * length, y + slope / 100 * length, z + dz * length } }
+            area.width = Earthworks.PATH_WIDTH
+            area.name = name
+            mgr:registerArea(area)
         end
-        return d
+        return area
     end)
-    if not ok or type(d) ~= "table" then
+    if not ok or type(area) ~= "table" then
         return ok and "DE LIJST IS VOL" or "MISLUKT"
     end
-    Earthworks.pickDesign("EA:" .. tostring(d.id))
+    Earthworks.pickDesign("TF:" .. tostring(area.uniqueId), vehicle)
 end
 
 -- =====================================================================================================================

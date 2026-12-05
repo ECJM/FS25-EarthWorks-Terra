@@ -1,4 +1,6 @@
-# Earthworks voor Farming Simulator 25
+# EarthWorks Terra voor Farming Simulator 25
+
+Dezelfde mod als Earthworks, maar voor **TerraFarm** in plaats van EarthAssist. Gebruik één van de twee, niet allebei.
 
 Het werkscherm van Trimble Earthworks op het scherm in de cabine van een graafmachine: bovenaanzicht, zijaanzicht en dwarsprofiel met het ontwerp, een lichtbalk, en hoeveel de snijkant links, in het midden en rechts boven (CUT) of onder (FILL) het ontwerp zit.
 
@@ -8,13 +10,12 @@ Earthworks is een *specialization*, net als LoadAssist: op zichzelf doet de mod 
 
 ## Wat je nodig hebt
 
-- **EarthAssist** (`FS25_0_EarthAssist`). Earthworks meet zelf niets in:
-  - de **snijkant** komt uit EarthAssist. Een bak die EarthAssist herkent (zijn eigen regel, de punten van DigAssist of de bak van het spel) werkt meteen. In de bak hoeft niets bij.
-  - de **ontwerpen** zijn de ontwerpen van EarthAssist. Het scherm rekent met het ontwerp onder het midden van de snijkant; liggen er meer, dan het diepste, net als bij het graven.
-  - de **letters** zijn de letters van het menu van EarthAssist.
+- **TerraFarm** (`FS25_0_TerraFarm`). EarthWorks Terra meet zelf niets in:
+  - de **snijkant** is de werkrand van de TerraFarm-machine: de kraan zelf of de aangekoppelde bak. Staat er een aan, dan die. In de bak hoeft niets bij.
+  - de **ontwerpen** zijn de gebieden van TerraFarm (polygonen en paden). Het scherm rekent met het gebied onder het midden van de snijkant; liggen er meer, dan het diepste.
 - Een voertuig met een schermvlak in de cabine.
 
-Zet de map `FS25_0_Earthworks` in `Documenten\My Games\FarmingSimulator2025\mods`. De map moet precies zo heten.
+Zet de map `FS25_0_EarthWorks_Terra` in `Documenten\My Games\FarmingSimulator2025\mods`. De map moet precies zo heten.
 
 ## Toevoegen aan een voertuig
 
@@ -23,12 +24,12 @@ Zet de map `FS25_0_Earthworks` in `Documenten\My Games\FarmingSimulator2025\mods
 ```xml
 <vehicleTypes>
   <type name="mijnKraan" parent="...">
-    <specialization name="FS25_0_Earthworks.earthworks" />
+    <specialization name="FS25_0_EarthWorks_Terra.earthworks" />
   </type>
 </vehicleTypes>
 
 <dependencies>
-  <dependency>FS25_0_Earthworks</dependency>
+  <dependency>FS25_0_EarthWorks_Terra</dependency>
 </dependencies>
 ```
 
@@ -52,7 +53,7 @@ Met alles erbij:
 | Attribuut | Wat het doet |
 |---|---|
 | `mainScreenNode` | Het schermvlak (een vorm). Hier wordt het werkscherm overheen getekend zolang de motor draait. Van buitenaf zie je deze vorm zelf, dus zet er een afbeelding van het scherm op. Verplicht. |
-| `machine` | Welke machine het scherm tekent: `excavator` (rupskraan, standaard), `wheeledExcavator` (kraan op banden) of `wheelLoader` (wiellader, met de knik naar de bak toe). Een bulldozer kan niet: EarthAssist meet alleen een bak, geen blad. |
+| `machine` | Welke machine het scherm tekent: `excavator` (rupskraan, standaard), `wheeledExcavator` (kraan op banden) of `wheelLoader` (wiellader, met de knik naar de bak toe). Een bulldozer kan niet: het scherm tekent alleen een bak, geen blad. |
 | `offScreenNode` | De vorm van het scherm dat uit staat. Zichtbaar zolang de motor uit is. |
 | `screen#topLeftNode`, `topRightNode`, `bottomLeftNode` | Drie lege nodes op de hoeken van het beeld. De betrouwbaarste manier: midden, stand en maat komen precies hieruit. |
 | `screen#alignNode` | Zonder hoek-nodes: een node met Y omhoog langs het scherm en Z loodrecht erop, naar de bestuurder. Zonder `alignNode` gelden de assen van `mainScreenNode` zelf. |
@@ -78,16 +79,16 @@ Het schermvlak wordt bij het eerste tekenen bepaald; de uitkomst staat in `log.t
   - **3D**: standaard van achter en boven de machine langs de giek: het terrein als raster, de ontwerpen, de cirkel, de machine en de bak met de snijkant. In het menu draai je de camera zelf (zie hieronder); die hoek draait mee met de giek.
 
   In het boven-, zij- en 3D-aanzicht staat hetzelfde dichte model, geel met schaduw. De rupskraan heeft rupsen met frame en wielen, een grijs contragewicht, roosters, een uitlaat, een cabine met ramen en stijlen (links), een giek met knik, een steel en de hef-, steel- en bakcilinder. De kraan op banden heeft dezelfde bovenwagen op vier dubbele wielen met een schuifblad en stempels; de wiellader heeft hefarmen met cilinders en kantelstangen. De lengtes van giek en steel zijn geschat; de bak staat altijd precies op de snijkant.
-- **Balk onderaan**: CUT (snijkant boven het doel) of FILL (eronder) links, midden en rechts, en de naam van de bak zoals in de winkel, zonder merk en maat (een lange naam wordt kleiner). Boven de streep wijst een rode driehoek omlaag bij CUT, eronder een blauwe omhoog bij FILL; de andere is donkergrijs. Op hoogte is de streep groen. Buiten een ontwerp staat er `-.--`. Het gekozen meetpunt (zie het menu) staat geel en vet. Staat de lijn aan, dan staat rechts in de regel bovenaan `LIJN 0.50 R` (of `L`): hoe ver de bak rechts of links van de lijn A-B zit.
+- **Balk onderaan**: CUT (snijkant boven het doel) of FILL (eronder) links, midden en rechts, en de naam van de bak zoals in de winkel, zonder maat (een lange naam wordt kleiner; leeg als de kraan zelf de TerraFarm-machine is). Boven de streep wijst een rode driehoek omlaag bij CUT, eronder een blauwe omhoog bij FILL; de andere is donkergrijs. Op hoogte is de streep groen. Buiten een ontwerp staat er `-.--`. Het gekozen meetpunt (zie het menu) staat geel en vet. Staat de lijn aan, dan staat rechts in de regel bovenaan `LIJN 0.50 R` (of `L`): hoe ver de bak rechts of links van de lijn A-B zit.
 - **TE DIEP**: zakt een punt van de snijkant dieper dan de grens voor groen onder het doel, dan knippert de rand van het scherm rood met `TE DIEP` erin (uit te zetten in het menu).
-- **De kaart**: in het bovenaanzicht kleurt elk stuk grond (50 × 50 cm) waar de bak de grond geraakt heeft: rood te hoog, groen goed, blauw te laag, vergeleken met het ontwerp onder de bak nu. De kaart wordt opgenomen terwijl je werkt (alleen waar de bak de grond raakt, niet in de lucht) en bewaard bij het opslaan in `earthworks.xml` in de map van de savegame.
+- **De kaart**: in het bovenaanzicht kleurt elk stuk grond (50 × 50 cm) waar de bak de grond geraakt heeft: rood te hoog, groen goed, blauw te laag, vergeleken met het ontwerp onder de bak nu. De kaart wordt opgenomen terwijl je werkt (alleen waar de bak de grond raakt, niet in de lucht) en bewaard bij het opslaan in `earthworks_terra.xml` in de map van de savegame.
 - **Punten A en B** staan als schijfjes met een lijn ertussen in het boven- en 3D-aanzicht.
 
 ## Het menu
 
 Met <kbd>Ctrl</kbd> + <kbd>T</kbd> gaat het werkscherm groot open. Je bedient het met de muis op het scherm zelf, zoals op de echte tablet:
 
-- **De naam van het ontwerp** (linksboven): een lijst met **Automatisch (onder de bak)** en alle gebieden van EarthAssist. Automatisch rekent het scherm met het ontwerp onder de snijkant, zoals altijd. Kies je een gebied, dan rekent het scherm (lichtbalk, CUT/FILL, naam) alleen met dat gebied, ook als de bak erbuiten is (dan `-.--`), en wordt het ook in EarthAssist het gekozen ontwerp. Deze keuze geldt tot je een andere savegame laadt; daarna staat hij weer op Automatisch.
+- **De naam van het ontwerp** (linksboven): een lijst met **Automatisch (onder de bak)** en alle gebieden van TerraFarm. Automatisch rekent het scherm met het gebied onder de snijkant; buiten elk gebied staat de naam van het werkgebied van de machine. Kies je een gebied, dan rekent het scherm (lichtbalk, CUT/FILL, naam) alleen met dat gebied, ook als de bak erbuiten is (dan `-.--`), en wordt het ook het werkgebied van de TerraFarm-machine (en dat gaat aan). Deze keuze geldt tot je een andere savegame laadt; daarna staat hij weer op Automatisch.
 - **De pijlen naast de offset** (0.00 M): het ontwerp 5 cm omhoog of omlaag, net als <kbd>Ctrl</kbd> + <kbd>Page Up</kbd> / <kbd>Page Down</kbd>.
 - **De pijlen midden in de lichtbalk**: **Groen op hoogte**, tot hoeveel cm boven (**Boven**) en onder (**Onder**) het doel de lichtbalk en de streep onderaan groen zijn, van 0 tot 50 cm. Erboven rood, eronder blauw.
 - **Het schermpje rechtsboven**: de **indeling** (1, 2 of 3 vakken) en per vak het **aanzicht** (bovenaanzicht, zijaanzicht, dwarsprofiel of 3D). Klik op de pijlen of draai het muiswiel boven de regel.
@@ -96,11 +97,11 @@ Met <kbd>Ctrl</kbd> + <kbd>T</kbd> gaat het werkscherm groot open. Je bedient he
 - **Het poppetje** (boven): de **taal** van het scherm: English (standaard), Nederlands of Deutsch. Alle teksten wisselen mee, ook CUT / FILL onderaan (in het Nederlands AFGRAVEN / OPHOGEN) en de naam van een ontwerp dat je hier maakt. Namen van ontwerpen en bakken blijven zoals ze zijn. Daaronder **Pincode wijzigen** (toets op het cijferblok 4 nieuwe cijfers in en klik OK; wissen op een lege invoer gaat terug zonder te wijzigen, de code geldt voor alle kranen) en **Uitloggen** (meteen weer het inlogscherm).
 - **Het raster** (boven, rechts van het poppetje): de **kaart** tonen of niet, hoeveel m² erop staat, en **wissen** (twee keer klikken).
 - **De bakknop** (rechts): het **meetpunt** waar lichtbalk en piepjes op letten (links, midden, rechts of 2 punten: de laagste van links en rechts) en **Te diep** aan of uit.
-- **Het ronde knopje** (rechtsonder): **A hier** en **B hier** zetten een punt op de snijkant, met de afstand, het hoogteverschil en de helling ertussen, en **wissen**. **Lijn A-B** zet de lijngeleiding aan. Onder **Ontwerp in EarthAssist** maakt **Vlak hier** een vlak van 10 × 6 m op de hoogte van de snijkant, langs de giek met de bak in het midden, en **Helling A-B** een vlak van A naar B met die helling. Ze komen in EarthAssist als gewone ontwerpen (alleen de host); de punten zelf verdwijnen na het laden.
+- **Het ronde knopje** (rechtsonder): **A hier** en **B hier** zetten een punt op de snijkant, met de afstand, het hoogteverschil en de helling ertussen, en **wissen**. **Lijn A-B** zet de lijngeleiding aan. Onder **Ontwerp in TerraFarm** maakt **Vlak hier** een pad van 10 m lang en 10 m breed op de hoogte van de snijkant, langs de giek met de bak in het midden, en **Helling A-B** een pad van A naar B met die helling, ook 10 m breed. Ze komen in TerraFarm als gewone paden en worden meteen het werkgebied van de machine; de punten zelf verdwijnen na het laden.
 - **Elk vak**: het muiswiel zoomt in en uit (tot 2x dichterbij of verder weg). Elk aanzicht onthoudt zijn eigen zoom. Het boven- en zijaanzicht zoomen rond de bak, zodat die op zijn plek blijft.
 - **Een 3D-vak**: sleep daarnaast met de linker muisknop. Links-rechts draait de camera rond de kraan, op-neer kijkt hij van hoger of lager.
 
-Wat je kunt aanklikken licht op onder de muis. Een klik naast een open venster sluit het. Alles geldt meteen, ook op het scherm in de cabine. Sluiten met <kbd>Esc</kbd>, weer <kbd>Ctrl</kbd> + <kbd>T</kbd> of een klik naast het scherm; dan worden de keuzes (behalve het gebied en de offset) bewaard in `Documenten\My Games\FarmingSimulator2025\modSettings\FS25_0_Earthworks.xml`, voor alle savegames.
+Wat je kunt aanklikken licht op onder de muis. Een klik naast een open venster sluit het. Alles geldt meteen, ook op het scherm in de cabine. Sluiten met <kbd>Esc</kbd>, weer <kbd>Ctrl</kbd> + <kbd>T</kbd> of een klik naast het scherm; dan worden de keuzes (behalve het gebied en de offset) bewaard in `Documenten\My Games\FarmingSimulator2025\modSettings\FS25_0_EarthWorks_Terra.xml`, voor alle savegames.
 
 Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
 
@@ -112,13 +113,14 @@ Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
 | Offset -5 cm | <kbd>Ctrl</kbd> + <kbd>Page Down</kbd> |
 | Menu (scherm instellen) | <kbd>Ctrl</kbd> + <kbd>T</kbd> |
 
-Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor wat het scherm toont (de harde stop van EarthAssist blijft op het ontwerp) en staat na het laden weer op 0.
+Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor wat het scherm toont (TerraFarm graaft nog steeds naar het gebied zelf) en staat na het laden weer op 0.
 
 ## Mappen
 
 | Bestand | Inhoud |
 |---|---|
-| `scripts/Earthworks.lua` | De specialization: de xml, de toetsen en het meten via EarthAssist |
+| `scripts/Earthworks.lua` | De specialization: de xml, de toetsen en het meten via TerraFarm |
+| `scripts/EarthworksFontData.lua`, `textures/font_*.png` | De letters (Archivo, SIL OFL, zie `textures/font_LICENTIE.txt`), overgenomen uit EarthAssist |
 | `scripts/EarthworksScreen.lua` | Het schermvlak, het tekenvlak (van LoadAssist), het werkscherm, de instellingen en het menu |
 | `textures/shapes.png` | Vier witte vormen (schijf, driehoek, afgerond vierkant, bak) die het scherm inkleurt |
 | `sounds/*.ogg` | De piepjes: `hoog`, `goed`, `laag` en `diep` |
