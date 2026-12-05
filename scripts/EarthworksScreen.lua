@@ -124,6 +124,7 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "OPEN HET MENU OM IN TE LOGGEN", "OPEN THE MENU TO LOG IN", "ZUM ANMELDEN DAS MENÜ ÖFFNEN" },
     { "STANDAARD PINCODE", "DEFAULT PIN", "STANDARD-PIN" }, { "SCHERM", "SCREEN", "BILDSCHIRM" },
     { "HELDERHEID", "BRIGHTNESS", "HELLIGKEIT" }, { "PINCODE WIJZIGEN", "CHANGE PIN", "PIN ÄNDERN" },
+    { "UITLOGGEN", "LOG OUT", "ABMELDEN" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -1511,7 +1512,7 @@ function Screen.pressKey(m, key)
     m.digits = m.digits or ""
     if key == "back" then
         if m.digits == "" and m.newPin then
-            m.newPin, m.popup = nil, "screen"
+            m.newPin, m.popup = nil, "lang"
         end
         m.digits = string.sub(m.digits, 1, -2)
     elseif key ~= "ok" then
@@ -1519,7 +1520,7 @@ function Screen.pressKey(m, key)
     elseif #m.digits < 4 then
         m.message = "VOER 4 CIJFERS IN"
     elseif m.newPin then
-        Screen.settings.pin, m.digits, m.newPin, m.popup, m.message = m.digits, "", nil, "screen", "PINCODE GEWIJZIGD"
+        Screen.settings.pin, m.digits, m.newPin, m.popup, m.message = m.digits, "", nil, "lang", "PINCODE GEWIJZIGD"
     elseif m.digits == Screen.settings.pin then
         m.vehicle.spec_earthworks.loggedIn, m.digits, m.message = true, "", nil
     else
@@ -1540,7 +1541,10 @@ function Screen.drawTitle(g)
 
     -- titelbalk: merkteken, naam en vier pictogrammen (post, bel, gebruiker, menu)
     g.box(24, 31.5, 17, 17, C.dark, 0, DISC)
-    g.box(24, 30, 8, 7, C.yellow, math.pi, TRIANGLE)
+    -- een schep schuin in de schijf: blad linksonder, steel met handgreep naar rechtsboven
+    g.box(21.2, 34.3, 5, 6, C.yellow, -math.pi / 4, ROUNDED)
+    g.box(25.6, 29.9, 1.6, 7, C.yellow, -math.pi / 4)
+    g.box(28.3, 27.2, 4.5, 1.6, C.yellow, -math.pi / 4)
     g.text("Trimble Earthworks", 38, 36, 8.5, C.dark, true)
     g.rect(467, 27, 12, 9, C.dark)
     g.rect(469, 29, 8, 5, C.yellow)
@@ -2057,6 +2061,9 @@ Screen.ACTIONS = {
     newPin = function(_, m) -- het cijferblok voor de nieuwe code; leeg wissen gaat terug
         m.newPin, m.digits, m.popup = true, "", nil
     end,
+    logout = function(_, m) -- meteen weer het cijferblok
+        m.vehicle.spec_earthworks.loggedIn, m.digits, m.popup = false, "", nil
+    end,
     slopeAB = function()
         local dist, dh = Earthworks.pointInfo()
         if dist == nil or dist < 1 then
@@ -2176,9 +2183,9 @@ function Screen.drawMenuControls(g, m, s)
     spot(spots.down, menuId("offset", nil, -1))
     spot({ L.x - 3, L.mid - 9, L.w + 6, 18 }, menuId("open", "tol"))
     spot({ 522, 54, 38, 34 }, menuId("open", "layout"))
-    spot({ 460, 22, 26, 18 }, menuId("open", "screen"))  -- het schermpje: helderheid en pincode
+    spot({ 460, 22, 26, 18 }, menuId("open", "screen"))  -- het schermpje: helderheid
     spot({ 490, 22, 20, 18 }, menuId("open", "sound"))   -- de bel: piepjes
-    spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: de taal
+    spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: taal, pincode en uitloggen
     spot({ 538, 22, 22, 18 }, menuId("open", "map"))     -- het raster: de kaart
     spot({ 522, 178, 38, 44 }, menuId("open", "point"))  -- de bak: meetpunt en te diep
     spot({ 522, 316, 38, 34 }, menuId("open", "points")) -- het rondje: punten A-B, lijn en ontwerp hier
@@ -2266,16 +2273,17 @@ function Screen.drawMenuControls(g, m, s)
         g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
     elseif m.popup == "screen" then
         local x, y = 290, 40
-        window(x, y, 192, 86)
+        window(x, y, 192, 50)
         g.text("SCHERM", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "HELDERHEID", "brightness", string.format("%d %%", math.floor(S.brightness * 100 + 0.5)))
-        action(x + 8, y + 47, 176, "newPin", "PINCODE WIJZIGEN")
-        message(x + 8, y + 80)
     elseif m.popup == "lang" then
         local x, y = 336, 40
-        window(x, y, 192, 50)
+        window(x, y, 192, 86)
         g.text("TAAL", x + 8, y + 13, 6, C.label, true)
         stepper(x + 8, y + 19, 176, "set", "lang", Screen.LANGUAGE_NAMES[S.lang])
+        action(x + 8, y + 47, 86, "newPin", "PINCODE WIJZIGEN")
+        action(x + 98, y + 47, 86, "logout", "UITLOGGEN")
+        message(x + 8, y + 80)
     elseif m.popup == "map" then
         local x, y = 344, 40
         window(x, y, 192, 104)
