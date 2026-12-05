@@ -462,7 +462,7 @@ local ok, err = xpcall(function()
         vehicle.spec_earthworks.machine = machine
         local st = Scr.getState(vehicle)
         local faces = Scr.machineFaces(st)
-        assert(#faces > 60 and Scr.machineFaces(st) == faces, machine .. ": " .. #faces .. " vlakken")
+        assert(#faces > 300 and Scr.machineFaces(st) == faces, machine .. ": " .. #faces .. " vlakken")
         for i, f in ipairs(faces) do
             local len = math.sqrt(f.n[1] ^ 2 + f.n[2] ^ 2 + f.n[3] ^ 2)
             assert(math.abs(len - 1) < 1e-6, machine .. ": normaal " .. i .. " heeft lengte " .. len)

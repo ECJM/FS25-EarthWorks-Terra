@@ -51,6 +51,7 @@ local C = {
     barOff   = hex("6d7079"), machine = hex("f2c21b"), machineDark = hex("c79a12"),
     edge     = hex("b06cf0"), orange  = hex("f08a1c"), debug = { 1, 0, 1, 1 },
     trackDark = hex("2b2c30"), steel = hex("5c5f66"), cyan = hex("29c5e6"),
+    cylinder = hex("2b2c30"), rod = hex("c9ccd2"), counter = hex("50535b"), grille = hex("1c1d20"),
     mapRed = hex("e23b30", 0.55), mapGreen = hex("3cc24a", 0.55), mapBlue = hex("2f80ed", 0.55), mapGrey = hex("c4c4cc", 0.35),
 }
 
@@ -1194,14 +1195,27 @@ end
 -- bak), "front" = de voorwagen van een knikmachine (van het knikpunt naar de bak). De arm en de bak worden per beeld uit
 -- de snijkant berekend. De delen raken elkaar wel maar overlappen niet, zodat het sorteren klopt.
 -- =====================================================================================================================
--- Een wiel van opzij: een achthoek om (a, r) met straal r
-local function wheel(a, r)
+-- Een schijf (veelhoek met n hoeken, standaard 8) om (a, u) met straal r: een wiel of een pen van opzij
+local function disc(a, u, r, n)
     local p = {}
-    for i = 0, 7 do
-        local t = (i + 0.5) / 8 * 2 * math.pi
-        p[#p + 1], p[#p + 2] = a + math.cos(t) * r, r + math.sin(t) * r
+    n = n or 8
+    for i = 0, n - 1 do
+        local t = (i + 0.5) / n * 2 * math.pi
+        p[#p + 1], p[#p + 2] = a + math.cos(t) * r, u + math.sin(t) * r
     end
     return p
+end
+
+-- Een plaatje van 3 cm op de zijkant van een deel, op side (+ = rechts): ramen, roosters, velgen
+local function plate(frame, poly, side, color)
+    return { frame, poly, side < 0 and side - 0.03 or side, side < 0 and side or side + 0.03, color }
+end
+
+-- Een wiel op de grond met de as op a: de band tussen s0 en s1, met de velg en de naaf op de buitenkant (s1)
+local function addWheel(parts, frame, a, r, s0, s1)
+    parts[#parts + 1] = { frame, disc(a, r, r, 12), math.min(s0, s1), math.max(s0, s1), "trackDark" }
+    parts[#parts + 1] = plate(frame, disc(a, r, r * 0.55), s1, "rod")
+    parts[#parts + 1] = plate(frame, disc(a, r, r * 0.2), s1 + (s1 < 0 and -0.03 or 0.03), "trackDark")
 end
 
 -- Dezelfde delen, dh m hoger
@@ -1227,53 +1241,111 @@ local function concat(...)
     return out
 end
 
--- De bovenwagen van een graafmachine van 30 ton, met de vloer op 0,95 m (op rupsen)
+-- De bovenwagen van een graafmachine van 30 ton, met de vloer op 0,95 m (op rupsen). De cabine staat links; de giek
+-- loopt tussen de cabine en de tank door. Ramen, roosters en lampen zijn plaatjes op de romp.
 local HOUSE = {
-    { "house", { -2.2, 0.95, 1.5, 0.95, 1.5, 1.25, -2.2, 1.25 }, -1.45, 1.45, "machineDark" },             -- vloer
-    { "house", { -2.2, 1.25, 0.2, 1.25, 0.2, 2.3, -2.2, 2.3 }, -0.35, 1.45, "machine" },                   -- motorkap
-    { "house", { -2.95, 0.95, -2.2, 0.95, -2.2, 2.45, -2.75, 2.45, -2.95, 2.2 }, -1.45, 1.45, "machine" }, -- contragewicht
-    { "house", { -0.2, 1.25, 1.5, 1.25, 1.55, 1.9, -0.2, 1.9 }, -1.45, -0.45, "machine" },                 -- cabine onder
-    { "house", { -0.2, 1.9, 1.55, 1.9, 1.35, 3.05, -0.2, 3.05 }, -1.45, -0.45, "glass" },                  -- ramen
-    { "house", { -0.3, 3.05, 1.4, 3.05, 1.4, 3.2, -0.3, 3.2 }, -1.5, -0.4, "machine" },                    -- dak
+    { "house", { -2.2, 0.95, 1.6, 0.95, 1.6, 1.25, -2.2, 1.25 }, -1.45, 1.45, "trackDark" },                                -- vloer
+    { "house", { -2.2, 0.95, -2.8, 0.95, -3.0, 1.15, -3.05, 1.6, -3.0, 2.2, -2.78, 2.45, -2.2, 2.45 }, -1.45, 1.45, "counter" }, -- contragewicht
+    { "house", { -2.2, 1.25, -0.3, 1.25, -0.3, 2.25, -0.6, 2.35, -2.2, 2.35 }, -1.45, 1.45, "machine" },                    -- motorkap
+    { "house", { -0.3, 1.25, 1.6, 1.25, 1.6, 1.75, 1.2, 2.0, -0.3, 2.0 }, 0.45, 1.45, "machine" },                          -- tank rechts
+    { "house", { -0.3, 1.25, 1.6, 1.25, 1.6, 1.45, -0.3, 1.45 }, -0.45, 0.45, "machineDark" },                              -- dek onder de giek
+    { "house", { 1.6, 0.95, 1.9, 0.95, 1.9, 1.3, 1.6, 1.5 }, -0.6, 0.6, "machineDark" },                                    -- neus: voet van de hefcilinders
+    { "house", { 0.5, 1.45, 1.3, 1.45, 1.08, 2.12, 0.72, 2.12 }, -0.45, -0.37, "machine" },                                 -- giekvoet links
+    { "house", { 0.5, 1.45, 1.3, 1.45, 1.08, 2.12, 0.72, 2.12 }, 0.37, 0.45, "machine" },                                   -- giekvoet rechts
+    { "house", { -0.2, 1.25, 1.5, 1.25, 1.58, 1.9, 1.38, 3.05, -0.2, 3.05 }, -1.45, -0.45, "machine" },                     -- cabine
+    plate("house", { 0.62, 1.95, 1.5, 1.95, 1.33, 2.95, 0.62, 2.95 }, -1.45, "glass"),                                      -- deurraam
+    plate("house", { 0.62, 1.35, 1.42, 1.35, 1.47, 1.85, 0.62, 1.85 }, -1.45, "glass"),                                     -- deurraam onder
+    plate("house", { -0.1, 1.95, 0.52, 1.95, 0.52, 2.95, -0.1, 2.95 }, -1.45, "glass"),                                     -- raam links achter
+    plate("house", { -0.1, 1.95, 1.5, 1.95, 1.33, 2.95, -0.1, 2.95 }, -0.45, "glass"),                                      -- raam rechts
+    { "house", { 1.57, 1.958, 1.6, 1.963, 1.42, 2.998, 1.39, 2.993 }, -1.38, -0.52, "glass" },                              -- voorruit
+    { "house", { -0.23, 2.42, -0.2, 2.42, -0.2, 2.95, -0.23, 2.95 }, -1.38, -0.52, "glass" },                               -- achterruit
+    { "house", { -0.28, 3.05, 1.42, 3.05, 1.38, 3.17, -0.24, 3.17 }, -1.5, -0.4, "machine" },                               -- dak
+    { "house", { 1.26, 3.17, 1.4, 3.17, 1.4, 3.28, 1.26, 3.28 }, -1.38, -1.18, "white" },                                   -- werklamp links
+    { "house", { 1.26, 3.17, 1.4, 3.17, 1.4, 3.28, 1.26, 3.28 }, -0.72, -0.52, "white" },                                   -- werklamp rechts
+    plate("house", { -2.05, 1.45, -0.55, 1.45, -0.55, 2.15, -2.05, 2.15 }, 1.45, "grille"),                                 -- rooster rechts
+    plate("house", { -2.05, 1.45, -0.55, 1.45, -0.55, 2.15, -2.05, 2.15 }, -1.45, "grille"),                                -- rooster links
+    { "house", { -1.3, 2.35, -1.12, 2.35, -1.12, 2.85, -1.3, 2.85 }, 0.75, 0.93, "trackDark" },                             -- uitlaat
+    { "house", { -0.25, 2.0, 1.15, 2.0, 1.15, 2.06, -0.25, 2.06 }, 1.36, 1.42, "trackDark" },                               -- reling op de tank
 }
-local TRACK = { -2.05, 0, 2.05, 0, 2.45, 0.45, 2.05, 0.95, -2.05, 0.95, -2.45, 0.45 }
-local WHEEL_EX = { wheel(-1.35, 0.55), wheel(1.35, 0.55) }
+
+-- Het onderstel op rupsen: de banden met ronde uiteinden, en op de buitenkant het frame met het aandrijfwiel, het
+-- spanwiel en de looprollen
+local TRACK = { -2.05, 0, 2.05, 0, 2.33, 0.12, 2.45, 0.38, 2.45, 0.6, 2.33, 0.85, 2.05, 0.95, -2.05, 0.95, -2.33, 0.85, -2.45, 0.6, -2.45, 0.38, -2.33, 0.12 }
+local TRACKS = { { "track", TRACK, -1.6, -1.0, "trackDark" }, { "track", TRACK, 1.0, 1.6, "trackDark" },
+    { "track", { -1.0, 0.35, 1.0, 0.35, 1.0, 0.95, -1.0, 0.95 }, -1.0, 1.0, "steel" } }
+for _, side in ipairs({ -1.6, 1.6 }) do
+    local out = side < 0 and side - 0.03 or side + 0.03
+    TRACKS[#TRACKS + 1] = plate("track", { -1.95, 0.2, 1.95, 0.2, 1.95, 0.74, -1.95, 0.74 }, side, "steel")
+    TRACKS[#TRACKS + 1] = plate("track", disc(-2.0, 0.48, 0.34), out, "rod")
+    TRACKS[#TRACKS + 1] = plate("track", disc(2.0, 0.48, 0.34), out, "rod")
+    for i = -2, 2 do
+        TRACKS[#TRACKS + 1] = plate("track", disc(i * 0.62, 0.2, 0.13), out, "trackDark")
+    end
+end
+
+-- Het onderstel van een mobiele kraan: vier dubbele wielen, voor een schuifblad, achter twee ingeklapte stempels
+local MOBILE = {
+    { "track", { -2.1, 0.75, 2.1, 0.75, 2.1, 1.3, -2.1, 1.3 }, -0.65, 0.65, "steel" },             -- onderwagen
+    { "track", { -1.55, 0.35, -1.15, 0.35, -1.15, 0.75, -1.55, 0.75 }, -0.7, 0.7, "trackDark" },    -- achteras
+    { "track", { 1.15, 0.35, 1.55, 0.35, 1.55, 0.75, 1.15, 0.75 }, -0.7, 0.7, "trackDark" },        -- vooras
+    { "track", { 2.45, 0.2, 2.58, 0.2, 2.66, 0.9, 2.5, 0.95 }, -1.25, 1.25, "machine" },            -- schuifblad
+}
+for _, side in ipairs({ -1, 1 }) do
+    local s0, s1 = math.min(side * 0.45, side * 0.6), math.max(side * 0.45, side * 0.6)
+    MOBILE[#MOBILE + 1] = { "track", { 2.1, 0.8, 2.455, 0.45, 2.465, 0.62, 2.1, 1.0 }, s0, s1, "machineDark" }          -- arm van het blad
+    s0, s1 = math.min(side * 0.75, side * 1.2), math.max(side * 0.75, side * 1.2)
+    MOBILE[#MOBILE + 1] = { "track", { -2.5, 0.55, -2.1, 0.55, -2.1, 1.25, -2.5, 1.25 }, s0, s1, "machine" }            -- stempel
+    MOBILE[#MOBILE + 1] = { "track", { -2.6, 0.45, -2.05, 0.45, -2.05, 0.55, -2.6, 0.55 }, s0 - 0.05, s1 + 0.05, "trackDark" } -- voet
+    addWheel(MOBILE, "track", -1.35, 0.55, side * 0.7, side * 1.25)
+    addWheel(MOBILE, "track", 1.35, 0.55, side * 0.7, side * 1.25)
+end
+
 -- De achterwagen van een wiellader (met de cabine), vanaf het midden van het voertuig; het knikpunt ligt op 0,4 m
 local LOADER_REAR = {
-    { "track", { -3.3, 0.55, 0.35, 0.55, 0.35, 1.45, -3.3, 1.45 }, -0.95, 0.95, "machineDark" },            -- achterwagen
-    { "track", { -3.6, 1.45, -1.0, 1.45, -1.0, 2.35, -3.3, 2.45, -3.6, 2.1 }, -0.9, 0.9, "machine" },        -- motorkap
-    { "track", { -3.75, 0.6, -3.3, 0.6, -3.3, 1.5, -3.75, 1.4 }, -1.1, 1.1, "machineDark" },                  -- contragewicht
-    { "track", { -1.0, 1.45, 0.3, 1.45, 0.3, 2.0, -1.0, 2.0 }, -0.85, 0.85, "machine" },                      -- cabine onder
-    { "track", { -1.0, 2.0, 0.3, 2.0, 0.2, 3.25, -0.9, 3.25 }, -0.85, 0.85, "glass" },                        -- ramen
-    { "track", { -1.05, 3.25, 0.35, 3.25, 0.35, 3.4, -1.05, 3.4 }, -0.9, 0.9, "machine" },                    -- dak
-    { "track", wheel(-1.85, 0.8), -1.4, -1.0, "trackDark" }, { "track", wheel(-1.85, 0.8), 1.0, 1.4, "trackDark" },
+    { "track", { -3.3, 0.6, 0.35, 0.6, 0.35, 1.45, -3.3, 1.45 }, -0.95, 0.95, "trackDark" },                        -- achterwagen
+    { "track", { -3.6, 1.45, -1.0, 1.45, -1.0, 2.45, -3.25, 2.35, -3.6, 2.05 }, -0.9, 0.9, "machine" },             -- motorkap
+    { "track", { -3.3, 0.6, -3.3, 1.45, -3.6, 1.45, -3.85, 1.3, -3.85, 0.75 }, -1.1, 1.1, "counter" },              -- contragewicht
+    { "track", { -3.63, 1.55, -3.6, 1.55, -3.6, 2.0, -3.63, 2.0 }, -0.75, 0.75, "grille" },                         -- rooster achter
+    plate("track", { -3.2, 1.6, -1.9, 1.6, -1.9, 2.2, -3.2, 2.2 }, 0.9, "grille"),                                  -- rooster rechts
+    plate("track", { -3.2, 1.6, -1.9, 1.6, -1.9, 2.2, -3.2, 2.2 }, -0.9, "grille"),                                 -- rooster links
+    { "track", { -2.0, 2.42, -1.85, 2.42, -1.85, 2.9, -2.0, 2.9 }, 0.3, 0.45, "trackDark" },                        -- uitlaat
+    { "track", { -1.0, 1.45, 0.3, 1.45, 0.38, 2.0, 0.22, 3.25, -0.92, 3.25, -1.0, 3.0 }, -0.85, 0.85, "machine" },  -- cabine
+    { "track", { 0.372, 2.063, 0.402, 2.067, 0.258, 3.192, 0.228, 3.188 }, -0.78, 0.78, "glass" },                  -- voorruit
+    { "track", { -1.03, 2.55, -1.0, 2.55, -1.0, 2.95, -1.03, 2.95 }, -0.78, 0.78, "glass" },                        -- achterruit
+    { "track", { -1.0, 3.25, 0.3, 3.25, 0.26, 3.38, -0.96, 3.38 }, -0.9, 0.9, "machine" },                          -- dak
+    { "track", { 0.12, 3.38, 0.26, 3.38, 0.26, 3.48, 0.12, 3.48 }, -0.8, -0.6, "white" },                           -- werklamp links
+    { "track", { 0.12, 3.38, 0.26, 3.38, 0.26, 3.48, 0.12, 3.48 }, 0.6, 0.8, "white" },                             -- werklamp rechts
 }
--- De voorwagen, vanaf het knikpunt
+-- De voorwagen, vanaf het knikpunt: smal, zodat de hefarmen erlangs kunnen
 local LOADER_FRONT = {
-    { "front", { 0, 0.55, 2.3, 0.55, 2.3, 1.5, 0, 1.5 }, -0.7, 0.7, "machineDark" },                          -- voorwagen
-    { "front", { 0.5, 1.5, 1.1, 1.5, 1.1, 2.4, 0.5, 2.4 }, -0.6, 0.6, "machine" },                            -- toren voor de hefarmen
-    { "front", wheel(1.6, 0.8), -1.4, -1.0, "trackDark" }, { "front", wheel(1.6, 0.8), 1.0, 1.4, "trackDark" },
+    { "front", { 0, 0.6, 2.3, 0.6, 2.3, 1.5, 0, 1.5 }, -0.5, 0.5, "machineDark" },                                  -- voorwagen
+    { "front", { 0.3, 1.5, 1.3, 1.5, 1.1, 2.45, 0.6, 2.45 }, -0.5, 0.5, "machine" },                                -- toren voor de hefarmen
 }
+for _, side in ipairs({ -1, 1 }) do
+    LOADER_REAR[#LOADER_REAR + 1] = plate("track", { -0.3, 2.05, 0.3, 2.05, 0.17, 3.15, -0.3, 3.15 }, side * 0.85, "glass")  -- zijraam voor
+    LOADER_REAR[#LOADER_REAR + 1] = plate("track", { -0.9, 2.05, -0.4, 2.05, -0.4, 3.15, -0.9, 3.15 }, side * 0.85, "glass") -- zijraam achter
+    local s0, s1 = math.min(side * 0.95, side * 1.4), math.max(side * 0.95, side * 1.4)
+    LOADER_REAR[#LOADER_REAR + 1] = { "track", { -2.7, 1.62, -1.0, 1.62, -1.0, 1.7, -2.7, 1.7 }, s0, s1, "machine" }         -- spatbord
+    addWheel(LOADER_REAR, "track", -1.85, 0.8, side * 1.0, side * 1.4)
+    s0, s1 = math.min(side * 0.82, side * 1.4), math.max(side * 0.82, side * 1.4)
+    LOADER_FRONT[#LOADER_FRONT + 1] = { "front", { 0.85, 1.62, 2.35, 1.62, 2.35, 1.7, 0.85, 1.7 }, s0, s1, "machine" }       -- spatbord
+    s0, s1 = math.min(side * 0.5, side * 1.0), math.max(side * 0.5, side * 1.0)
+    LOADER_FRONT[#LOADER_FRONT + 1] = { "front", { 1.4, 0.5, 1.8, 0.5, 1.8, 0.95, 1.4, 0.95 }, s0, s1, "trackDark" }         -- vooras
+    addWheel(LOADER_FRONT, "front", 1.6, 0.8, side * 1.0, side * 1.4)
+end
+
 -- parts: de vaste delen. boom: het draaipunt van de giek (langs, hoogte) op de bovenwagen. joint: het knikpunt (m voor het
 -- midden) en lift: het draaipunt van de hefarmen op de voorwagen. bucket, pin: de bak van opzij, u vanaf de snijkant terug
--- (tegen de tanden in), v haaks daarop; het draaipunt aan de steel of de hefarmen.
+-- (tegen de tanden in), v haaks daarop; het draaipunt aan de steel of de hefarmen. link: waar de stang van de
+-- bakcilinder aan de bak zit.
+local DIG_BUCKET = { 0, 0, 0.35, 0.25, 0.8, 0.38, 1.15, 0.3, 1.3, 0.05, 1.2, -0.3, 0.3, -0.12 }
 Screen.MODELS = {
-    excavator = {
-        parts = concat({ { "track", TRACK, -1.6, -1.0, "trackDark" }, { "track", TRACK, 1.0, 1.6, "trackDark" },
-            { "track", { -1.0, 0.35, 1.0, 0.35, 1.0, 0.95, -1.0, 0.95 }, -1.0, 1.0, "steel" } }, HOUSE),        -- rupsen, onderwagen
-        boom = { 0.9, 1.9 },
-        bucket = { 0, 0, 0.35, 0.25, 0.8, 0.38, 1.15, 0.3, 1.3, 0.05, 1.2, -0.3, 0.3, -0.12 }, pin = { 1.15, -0.15 },
-    },
-    wheeledExcavator = { -- een mobiele kraan: onderwagen op vier dubbele wielen, de bovenwagen 0,35 m hoger
-        parts = concat({ { "track", { -2.1, 0.75, 2.1, 0.75, 2.1, 1.3, -2.1, 1.3 }, -0.65, 0.65, "steel" },
-            { "track", WHEEL_EX[1], -1.25, -0.7, "trackDark" }, { "track", WHEEL_EX[1], 0.7, 1.25, "trackDark" },
-            { "track", WHEEL_EX[2], -1.25, -0.7, "trackDark" }, { "track", WHEEL_EX[2], 0.7, 1.25, "trackDark" } }, raised(HOUSE, 0.35)),
-        boom = { 0.9, 2.25 },
-        bucket = { 0, 0, 0.35, 0.25, 0.8, 0.38, 1.15, 0.3, 1.3, 0.05, 1.2, -0.3, 0.3, -0.12 }, pin = { 1.15, -0.15 },
-    },
+    excavator = { parts = concat(TRACKS, HOUSE), boom = { 0.9, 1.9 }, bucket = DIG_BUCKET, pin = { 1.15, -0.15 }, link = { 1.25, 0.25 } },
+    -- een mobiele kraan: de bovenwagen staat 0,35 m hoger
+    wheeledExcavator = { parts = concat(MOBILE, raised(HOUSE, 0.35)), boom = { 0.9, 2.25 }, bucket = DIG_BUCKET, pin = { 1.15, -0.15 }, link = { 1.25, 0.25 } },
     wheelLoader = {
         parts = concat(LOADER_REAR, LOADER_FRONT), joint = 0.4, lift = { 0.8, 2.3 },
-        bucket = { 0, 0, 1.15, -0.05, 1.35, 0.35, 1.25, 1.05, 0.95, 1.25, 0.75, 1.15 }, pin = { 1.2, 0.55 },
+        bucket = { 0, 0, 1.15, -0.05, 1.35, 0.35, 1.25, 1.05, 0.95, 1.25, 0.75, 1.15 }, pin = { 1.2, 0.55 }, link = { 1.15, 1.1 },
     },
 }
 
@@ -1325,23 +1397,71 @@ function Screen.machineFaces(s)
         end
         local ba, bu = bucket(M.pin[1], M.pin[2])
         local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
-        if M.lift ~= nil then -- twee hefarmen van de toren naar de bak
+        local function unit(da, du)
+            local l = math.max(math.sqrt(da * da + du * du), 0.01)
+            return da / l, du / l, l
+        end
+        -- een stuk arm tussen twee doorsneden, elk met zijn eigen normaal en halve dikte (zo sluit een knik precies)
+        local function span(a0, u0, na0, nu0, h0, a1, u1, na1, nu1, h1)
+            return { a0 + na0 * h0, u0 + nu0 * h0, a1 + na1 * h1, u1 + nu1 * h1, a1 - na1 * h1, u1 - nu1 * h1, a0 - na0 * h0, u0 - nu0 * h0 }
+        end
+        local function cylinder(a0, u0, a1, u1, s0, s1) -- het huis (donker) en de stang (blank)
+            local ma, mu = a0 + (a1 - a0) * 0.55, u0 + (u1 - u0) * 0.55
+            parts[#parts + 1] = { frame, beam(a0, u0, ma, mu, 0.1, 0.1), s0, s1, "cylinder" }
+            parts[#parts + 1] = { frame, beam(ma, mu, a1, u1, 0.045, 0.045), s0 + 0.04, s1 - 0.04, "rod" }
+        end
+        local ga, gu = bucket(M.link[1], M.link[2]) -- waar de stang aan de bak zit
+        if M.lift ~= nil then -- twee hefarmen met een knik omlaag, de hefcilinders eronder en de kantelstangen in het midden
             local pa, pu = M.lift[1], M.lift[2]
-            parts[#parts + 1] = { "front", beam(pa, pu, ba, bu, 0.22, 0.17), -0.8, -0.55, "machine" }
-            parts[#parts + 1] = { "front", beam(pa, pu, ba, bu, 0.22, 0.17), 0.55, 0.8, "machine" }
-        else -- draaipunt, elleboog, steel tot het draaipunt van de bak
+            local da, du, l = unit(ba - pa, bu - pu)
+            local ka, ku = pa + (ba - pa) * 0.55 + du * 0.1 * l, pu + (bu - pu) * 0.55 - da * 0.1 * l
+            local d1a, d1u = unit(ka - pa, ku - pu)
+            local d2a, d2u = unit(ba - ka, bu - ku)
+            local nma, nmu = unit(-d1u - d2u, d1a + d2a) -- de doorsnede in de knik, naar boven
+            for _, side in ipairs({ -0.8, 0.55 }) do
+                parts[#parts + 1] = { frame, span(pa, pu, -d1u, d1a, 0.2, ka, ku, nma, nmu, 0.26), side, side + 0.25, "machine" }
+                parts[#parts + 1] = { frame, span(ka, ku, nma, nmu, 0.26, ba, bu, -d2u, d2a, 0.15), side, side + 0.25, "machine" }
+                cylinder(1.0, 1.0, ka - nma * 0.26, ku - nmu * 0.26, side + 0.04, side + 0.21)
+                parts[#parts + 1] = plate(frame, disc(pa, pu, 0.14), side < 0 and side or side + 0.25, "trackDark") -- pen
+            end
+            local xa, xu = ka + nma * 0.85, ku + nmu * 0.85 -- de bovenkant van de kantelhefboom
+            cylinder(0.85, 2.55, xa, xu, -0.09, 0.09)
+            parts[#parts + 1] = { frame, beam(xa, xu, ka - nma * 0.2, ku - nmu * 0.2, 0.07, 0.07), -0.06, 0.06, "machineDark" }
+            parts[#parts + 1] = { frame, beam(ka - nma * 0.2, ku - nmu * 0.2, ga, gu, 0.05, 0.05), -0.05, 0.05, "machineDark" }
+        else -- giek met een knik, steel met een staart voorbij de elleboog, en de drie cilinders
             local pa, pu = M.boom[1], M.boom[2]
             -- de arm houdt de langste lengte die hij gehad heeft: intrekken knikt hem dan, in plaats van hem te laten krimpen
             local arm = s.arm or { length = Screen.REACH * 0.75 }
             arm.length = math.max(arm.length, math.sqrt((ba - pa) ^ 2 + (bu - pu) ^ 2) * 1.05)
             local ea, eu = Screen.elbow(pa, pu, ba, bu, arm.length)
-            local ka, ku = pa + (ea - pa) * 0.45, pu + (eu - pu) * 0.45 -- de knik in de giek, iets boven de rechte lijn
-            local bl = math.sqrt((ea - pa) ^ 2 + (eu - pu) ^ 2)
-            ka, ku = ka - (eu - pu) / math.max(bl, 0.01) * 0.06 * bl, ku + (ea - pa) / math.max(bl, 0.01) * 0.06 * bl
-            local sl = math.max(math.sqrt((ba - ea) ^ 2 + (bu - eu) ^ 2), 0.01)
-            parts[#parts + 1] = { "house", beam(pa, pu, ka, ku, 0.32, 0.38), -0.35, 0.35, "machine" }
-            parts[#parts + 1] = { "house", beam(ka, ku, ea, eu, 0.38, 0.26), -0.35, 0.35, "machine" }
-            parts[#parts + 1] = { "house", beam(ea - (ba - ea) / sl * 0.6, eu - (bu - eu) / sl * 0.6, ba, bu, 0.24, 0.17), -0.25, 0.25, "machine" }
+            local da, du, bl = unit(ea - pa, eu - pu)
+            local ka, ku = pa + (ea - pa) * 0.45 - du * 0.12 * bl, pu + (eu - pu) * 0.45 + da * 0.12 * bl -- de knik, boven de lijn
+            local d1a, d1u = unit(ka - pa, ku - pu)
+            local d2a, d2u = unit(ea - ka, eu - ku)
+            local nma, nmu = unit(-d1u - d2u, d1a + d2a) -- de doorsnede in de knik: tussen de twee helften in
+            parts[#parts + 1] = { frame, span(pa, pu, -d1u, d1a, 0.26, ka, ku, nma, nmu, 0.42), -0.35, 0.35, "machine" }
+            parts[#parts + 1] = { frame, span(ka, ku, nma, nmu, 0.42, ea, eu, -d2u, d2a, 0.24), -0.35, 0.35, "machine" }
+            local sa, su = unit(ba - ea, bu - eu)
+            local ta2, tu2 = ea - sa * 0.75, eu - su * 0.75 -- de staart van de steel
+            parts[#parts + 1] = { frame, beam(ta2, tu2, ea, eu, 0.15, 0.3), -0.25, 0.25, "machine" }
+            parts[#parts + 1] = { frame, beam(ea, eu, ba, bu, 0.3, 0.14), -0.25, 0.25, "machine" }
+            local oa, ou = -su, sa -- de buitenkant van de steel: van de machine af
+            if oa * (ea - pa) + ou * (eu - pu) < 0 then
+                oa, ou = -oa, -ou
+            end
+            cylinder(pa + 0.85, pu - 0.6, ka - nma * 0.2, ku - nmu * 0.2, 0.37, 0.53)   -- hefcilinders, naast de giek
+            cylinder(pa + 0.85, pu - 0.6, ka - nma * 0.2, ku - nmu * 0.2, -0.53, -0.37)
+            cylinder(ka + nma * 0.53, ku + nmu * 0.53, ta2, tu2, -0.1, 0.1)             -- steelcilinder, boven op de giek
+            local la, lu = ba - sa * 0.45 + oa * 0.4, bu - su * 0.45 + ou * 0.4         -- het scharnier boven de bak
+            cylinder(ea + sa * 0.35 + oa * 0.4, eu + su * 0.35 + ou * 0.4, la, lu, -0.09, 0.09) -- bakcilinder
+            for _, side in ipairs({ -0.31, 0.25 }) do -- de stangen van het scharnier naar de steel en de bak
+                parts[#parts + 1] = { frame, beam(la, lu, ba - sa * 0.8, bu - su * 0.8, 0.04, 0.04), side, side + 0.06, "machineDark" }
+                parts[#parts + 1] = { frame, beam(la, lu, ga, gu, 0.04, 0.04), side, side + 0.06, "machineDark" }
+            end
+            for _, pin in ipairs({ { pa, pu, 0.16, 0.35 }, { ea, eu, 0.15, 0.35 }, { ba, bu, 0.1, 0.25 } }) do -- de pennen
+                parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), pin[4], "trackDark")
+                parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), -pin[4], "trackDark")
+            end
         end
         parts[#parts + 1] = { frame, poly, -hw, hw, "machineDark" }
     end
