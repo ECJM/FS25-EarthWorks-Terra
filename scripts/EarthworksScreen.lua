@@ -1387,33 +1387,49 @@ end
 -- Het draaikantelstuk tussen steel en bak, als delen voor machineFaces. plane: het vlak van de giek (vast aan de
 -- steel), own: de stand van de bak (draait en kantelt mee); in beide u vanaf de snijkant terug en v haaks daarop, net
 -- als het profiel van de bak. pin, link: waar steel en bakstang aan de bak zouden zitten; H: de hoogte.
--- Van onder naar boven: het snelwisselplaatje op de bak, de draaikrans, het ronde draaihuis, de kantelwieg met aan elke
--- kant een kantelcilinder, en de beugel aan de steel met de pennen van de steel en de bakstang.
+-- Van onder naar boven: het snelwisselplaatje met vergrendeling op de bak, de draaikrans met bouten, het ronde
+-- draaihuis met flens, de kantelwieg met kantelas en aan elke kant een ronde kantelcilinder, vier slangen, en de
+-- beugel aan de steel met de pennen (bus, pen en moer) van de steel en de bakstang.
 function Screen.rotatorParts(parts, plane, own, pin, link, H)
     local p, q = pin[1], pin[2]
+    local n, c = 32, 0.03 -- zijden van een rond deel, afschuining van de hoeken
     local function box(u0, u1, v0, v1)
-        return { u0, v0, u1, v0, u1, v1, u0, v1 }
+        return { u0 + c, v0, u1 - c, v0, u1, v0 + c, u1, v1 - c, u1 - c, v1, u0 + c, v1, u0, v1 - c, u0, v0 + c }
     end
-    local function round(u0, u1, r, color) -- een ronde schijf om de draai-as: de as (a van de bak) wordt hier 'opzij'
-        local o = { own.o[1] + own.u[1] * q, own.o[2] + own.u[2] * q, own.o[3] + own.u[3] * q }
-        parts[#parts + 1] = { { o = o, a = own.r, u = own.u, r = own.a }, disc(0, 0, r, 16), u0, u1, color }
+    local function tube(u0, u1, v, side, r, sides, color) -- een staaf langs de draai-as (a van de bak wordt 'opzij')
+        local o = { own.o[1] + own.u[1] * v + own.r[1] * side, own.o[2] + own.u[2] * v + own.r[2] * side, own.o[3] + own.u[3] * v + own.r[3] * side }
+        parts[#parts + 1] = { { o = o, a = own.r, u = own.u, r = own.a }, disc(0, 0, r, sides), u0, u1, color }
     end
     parts[#parts + 1] = { own, box(p - 0.06, p + 0.06, q - 0.34, q + 0.3), -0.4, 0.4, "trackDark" } -- snelwissel
-    round(p + 0.06, p + 0.14, 0.33, "rod")                                                           -- draaikrans
-    round(p + 0.14, p + 0.3, 0.27, "steel")                                                         -- draaihuis
-    parts[#parts + 1] = { own, box(p + 0.3, p + 0.4, q - 0.3, q + 0.26), -0.36, 0.36, "trackDark" }  -- kantelwieg
-    for _, side in ipairs({ 1, -1 }) do -- de kantelcilinders: het huis en de blanke stang naar de beugel
-        local s0, s1 = side > 0 and 0.37 or -0.47, side > 0 and 0.47 or -0.37
-        parts[#parts + 1] = { own, beam(p + 0.3, q + 0.16, p + 0.48, q + 0.16, 0.06, 0.06), s0, s1, "cylinder" }
-        parts[#parts + 1] = { own, beam(p + 0.48, q + 0.16, p + H - 0.04, q + 0.16, 0.03, 0.03), s0 + 0.02 * side, s1 - 0.02 * side, "rod" }
+    parts[#parts + 1] = { own, disc(p, q + 0.33, 0.04, 12), -0.34, 0.34, "cylinder" }                 -- vergrendeling
+    tube(p + 0.06, p + 0.14, q, 0, 0.33, n, "rod")                                                   -- draaikrans
+    for i = 1, 20 do
+        local t = (i - 0.5) / 20 * 2 * math.pi
+        tube(p + 0.14, p + 0.165, q + math.sin(t) * 0.3, math.cos(t) * 0.3, 0.018, 6, "trackDark")
     end
-    local ear = { p + 0.4, q - 0.34, p + H + 0.1, q - 0.22, link[1] + H + 0.1, link[2] + 0.1, p + 0.4, link[2] + 0.06 }
+    tube(p + 0.14, p + 0.3, q, 0, 0.27, n, "steel")                                                 -- draaihuis
+    tube(p + 0.27, p + 0.3, q, 0, 0.3, n, "counter")
+    parts[#parts + 1] = { own, box(p + 0.3, p + 0.4, q - 0.3, q + 0.26), -0.36, 0.36, "trackDark" }  -- kantelwieg
+    local o = { own.o[1] + own.a[1] * (p + 0.35), own.o[2] + own.a[2] * (p + 0.35), own.o[3] + own.a[3] * (p + 0.35) }
+    parts[#parts + 1] = { { o = o, a = own.r, u = own.a, r = own.u }, disc(0, 0, 0.07, n / 2), q - 0.36, q + 0.32, "rod" } -- kantelas
+    for _, side in ipairs({ 0.42, -0.42 }) do -- de kantelcilinders: het huis, de kop en de blanke stang naar de beugel
+        tube(p + 0.3, p + 0.48, q + 0.16, side, 0.055, n / 2, "cylinder")
+        tube(p + 0.46, p + 0.49, q + 0.16, side, 0.065, n / 2, "steel")
+        tube(p + 0.49, p + H - 0.04, q + 0.16, side, 0.025, n / 4, "rod")
+    end
+    for _, side in ipairs({ -0.16, -0.06, 0.06, 0.16 }) do                                           -- slangen
+        tube(p + 0.3, p + H + 0.05, q + 0.3, side, 0.014, 6, "grille")
+    end
+    local ear = { p + 0.4, q - 0.34, p + H, q - 0.34, p + H + 0.12, q - 0.22, link[1] + H + 0.12, link[2] + 0.04, link[1] + H + 0.04, link[2] + 0.12, p + 0.4, link[2] + 0.06 }
     parts[#parts + 1] = { plane, ear, 0.24, 0.32, "steel" }                                           -- beugel
     parts[#parts + 1] = { plane, ear, -0.32, -0.24, "steel" }
     parts[#parts + 1] = { plane, box(p + 0.4, p + 0.48, q - 0.3, q + 0.1), -0.24, 0.24, "trackDark" }
     for _, at in ipairs({ { p + H, q, 0.09 }, { link[1] + H, link[2], 0.08 } }) do                    -- pennen
-        parts[#parts + 1] = plate(plane, disc(at[1], at[2], at[3]), 0.32, "rod")
-        parts[#parts + 1] = plate(plane, disc(at[1], at[2], at[3]), -0.32, "rod")
+        parts[#parts + 1] = { plane, disc(at[1], at[2], at[3] + 0.03, n / 2), 0.32, 0.36, "steel" }
+        parts[#parts + 1] = { plane, disc(at[1], at[2], at[3] + 0.03, n / 2), -0.36, -0.32, "steel" }
+        parts[#parts + 1] = { plane, disc(at[1], at[2], at[3] - 0.03, n / 2), -0.4, 0.4, "rod" }
+        parts[#parts + 1] = { plane, disc(at[1], at[2], 0.04, 6), 0.4, 0.43, "trackDark" }
+        parts[#parts + 1] = { plane, disc(at[1], at[2], 0.04, 6), -0.43, -0.4, "trackDark" }
     end
 end
 

@@ -525,7 +525,7 @@ local ok, err = xpcall(function()
     local level = { center = { 0, 99.5, 6 }, left = { 0.75, 99.5, 6 }, right = { -0.75, 99.5, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 }
     local off, on = facesWith(level, false), facesWith(level, true)
     -- aan: het draaikantelstuk (veel delen) voor de bak, de bak zelf (2 kanten, 7 zijden) als laatste en gelijk
-    assert(#on > #off + 100, string.format("het draaikantelstuk: %d vlakken, zonder %d", #on, #off))
+    assert(#on > #off + 500,string.format("het draaikantelstuk: %d vlakken, zonder %d", #on, #off))
     log("draaikantelstuk: %d vlakken extra", #on - #off)
     for i = 0, 8 do
         local a, b = off[#off - i], on[#on - i]
