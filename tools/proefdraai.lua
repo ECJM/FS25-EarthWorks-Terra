@@ -524,15 +524,21 @@ local ok, err = xpcall(function()
     end
     local level = { center = { 0, 99.5, 6 }, left = { 0.75, 99.5, 6 }, right = { -0.75, 99.5, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 }
     local off, on = facesWith(level, false), facesWith(level, true)
-    assert(#off == #on, "met het draaikantelstuk een ander aantal vlakken")
-    for i = 1, #off do
-        for k = 1, #off[i].pts do
+    -- aan: twee blokken (elk 2 kanten en 4 zijden) voor de bak, de bak zelf (2 kanten, 7 zijden) als laatste en gelijk
+    assert(#on == #off + 12, string.format("het draaikantelstuk: %d vlakken, zonder %d", #on, #off))
+    for i = 0, 8 do
+        local a, b = off[#off - i], on[#on - i]
+        for k = 1, #a.pts do
             for c = 1, 3 do
-                assert(math.abs(off[i].pts[k][c] - on[i].pts[k][c]) < 1e-9, "een rechte bak met draaikantelstuk wijkt af bij vlak " .. i)
+                assert(math.abs(a.pts[k][c] - b.pts[k][c]) < 1e-9, "een rechte bak met draaikantelstuk wijkt af bij vlak " .. i)
             end
-            assert(math.abs(off[i].n[1] - on[i].n[1]) + math.abs(off[i].n[2] - on[i].n[2]) + math.abs(off[i].n[3] - on[i].n[3]) < 1e-9, "normaal " .. i)
         end
+        assert(math.abs(a.n[1] - b.n[1]) + math.abs(a.n[2] - b.n[2]) + math.abs(a.n[3] - b.n[3]) < 1e-9, "normaal " .. i)
     end
+    assert(on[#on - 9].color ~= on[#on].color, "het draaikantelstuk heeft dezelfde kleur als de bak")
+    vehicle.spec_earthworks.machine = "wheelLoader" -- een lader heeft geen draaikantelstuk
+    assert(#facesWith(level, true) == #facesWith(level, false), "een draaikantelstuk aan de wiellader")
+    vehicle.spec_earthworks.machine = "excavator"
     -- 30 graden gekanteld (links hoger) en 25 graden gedraaid
     local ca, sa = math.cos(math.rad(25)), math.sin(math.rad(25))
     local hx, hy = 0.75 * math.cos(math.rad(30)), 0.75 * math.sin(math.rad(30))
@@ -558,7 +564,7 @@ local ok, err = xpcall(function()
     for _, f in ipairs(facesWith(tilted, true)) do
         assert(math.abs(math.sqrt(f.n[1] ^ 2 + f.n[2] ^ 2 + f.n[3] ^ 2) - 1) < 1e-6, "gekantelde bak: een normaal zonder lengte 1")
     end
-    Scr.settings.layout, Scr.settings.slots, Scr.settings.yaw, Scr.settings.tilt, Scr.settings.zooms.view3d = 1, { "view3d" }, 60, 25, 0.5
+    Scr.settings.layout, Scr.settings.slots, Scr.settings.yaw, Scr.settings.tilt, Scr.settings.zooms.view3d = 1, { "view3d" }, 100, 20, 0.45
     draws = {}
     Earthworks.onDraw(vehicle)
     save("draws_draaikantel.txt")

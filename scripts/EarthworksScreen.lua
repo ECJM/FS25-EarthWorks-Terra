@@ -75,7 +75,7 @@ Screen.VIEW_INFO = {
 -- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
 -- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
 -- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
--- rotator: een draaikantelstuk; de bak draait en kantelt dan mee in het beeld (Screen.rotatorPart).
+-- rotator: een draaikantelstuk; het beeld tekent het dan, en de bak draait en kantelt mee (Screen.rotatorFrame).
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
     zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
     beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1,
@@ -1358,12 +1358,11 @@ local function beam(a0, u0, a1, u1, h0, h1)
     return { a0 + na * h0, u0 + nu * h0, a1 + na * h1, u1 + nu * h1, a1 - na * h1, u1 - nu * h1, a0 - na * h0, u0 - nu * h0 }
 end
 
--- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
--- Eén keer per beeld (s), voor alle aanzichten.
 -- Draaikantelstuk (in het menu aan): de bak in zijn echte stand, uit de snijkant: de tanden (forward) en links-rechts.
--- Geeft het deel voor machineFaces met een eigen assenstelsel, of nil (optie uit, of de snijkant geeft geen stand).
--- Zonder draai of kanteling is dit precies de bak in het vlak van de giek.
-function Screen.rotatorPart(e, profile)
+-- Geeft het assenstelsel van de bak voor machineFaces (o, a, u, r zoals daar) en de halve breedte, of nil (optie uit,
+-- of de snijkant geeft geen stand). Zonder draai of kanteling is dit precies de bak in het vlak van de giek.
+Screen.ROTATOR = 0.45 -- de hoogte van het draaikantelstuk tussen steel en bak (m)
+function Screen.rotatorFrame(e)
     if not Screen.settings.rotator then
         return nil
     end
@@ -1382,10 +1381,11 @@ function Screen.rotatorPart(e, profile)
     r = { r[1] / rl, r[2] / rl, r[3] / rl }
     -- het profiel van de bak loopt van de snijkant terug (-f) en omhoog (r x f, zoals in het vlak van de giek)
     local up = { r[2] * f[3] - r[3] * f[2], r[3] * f[1] - r[1] * f[3], r[1] * f[2] - r[2] * f[1] }
-    local hw = math.max(width * 0.5, 0.3)
-    return { { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, profile, -hw, hw, "machineDark" }
+    return { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, math.max(width * 0.5, 0.3)
 end
 
+-- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
+-- Eén keer per beeld (s), voor alle aanzichten.
 function Screen.machineFaces(s)
     if s.faces ~= nil then
         return s.faces
@@ -1418,11 +1418,17 @@ function Screen.machineFaces(s)
         local function bucket(bu, bv)
             return ta - fd * bu - fy * bv, tu - fy * bu + fd * bv
         end
-        local poly = {}
-        for i = 1, #M.bucket, 2 do
-            poly[i], poly[i + 1] = bucket(M.bucket[i], M.bucket[i + 1])
+        local function inPlane(list) -- een doorsnede van de bak (u, v) in het vlak van de giek
+            local out = {}
+            for i = 1, #list, 2 do
+                out[i], out[i + 1] = bucket(list[i], list[i + 1])
+            end
+            return out
         end
-        local ba, bu = bucket(M.pin[1], M.pin[2])
+        local poly = inPlane(M.bucket)
+        -- een draaikantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
+        local rotator = (Screen.settings.rotator and M.lift == nil) and Screen.ROTATOR or 0
+        local ba, bu = bucket(M.pin[1] + rotator, M.pin[2])
         local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
         local function unit(da, du)
             local l = math.max(math.sqrt(da * da + du * du), 0.01)
@@ -1437,7 +1443,7 @@ function Screen.machineFaces(s)
             parts[#parts + 1] = { frame, beam(a0, u0, ma, mu, 0.1, 0.1), s0, s1, "cylinder" }
             parts[#parts + 1] = { frame, beam(ma, mu, a1, u1, 0.045, 0.045), s0 + 0.04, s1 - 0.04, "rod" }
         end
-        local ga, gu = bucket(M.link[1], M.link[2]) -- waar de stang aan de bak zit
+        local ga, gu = bucket(M.link[1] + rotator, M.link[2]) -- waar de stang aan de bak (of het draaikantelstuk) zit
         if M.lift ~= nil then -- twee hefarmen met een knik omlaag, de hefcilinders eronder en de kantelstangen in het midden
             local pa, pu = M.lift[1], M.lift[2]
             local da, du, l = unit(ba - pa, bu - pu)
@@ -1490,7 +1496,17 @@ function Screen.machineFaces(s)
                 parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), -pin[4], "trackDark")
             end
         end
-        parts[#parts + 1] = Screen.rotatorPart(e, M.bucket) or { frame, poly, -hw, hw, "machineDark" }
+        local own, ownHw = Screen.rotatorFrame(e)
+        if rotator > 0 then -- het draaikantelstuk: boven vast aan de steel, onder draait en kantelt het met de bak mee
+            local p, q, h = M.pin[1], M.pin[2], rotator * 0.5
+            local function block(u0, u1)
+                return { u0, q - 0.28, u1, q - 0.28, u1, q + 0.28, u0, q + 0.28 }
+            end
+            parts[#parts + 1] = { frame, inPlane(block(p + h, p + rotator + 0.08)), -0.32, 0.32, "trackDark" }
+            parts[#parts + 1] = own and { own, block(p - 0.05, p + h), -0.38, 0.38, "rod" }
+                or { frame, inPlane(block(p - 0.05, p + h)), -0.38, 0.38, "rod" }
+        end
+        parts[#parts + 1] = own and { own, M.bucket, -ownHw, ownHw, "machineDark" } or { frame, poly, -hw, hw, "machineDark" }
     end
     local faces = {}
     for _, part in ipairs(parts) do
