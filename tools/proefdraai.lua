@@ -241,7 +241,7 @@ local ok, err = xpcall(function()
     local function defaults()
         EarthworksScreen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
             zooms = { plan = 1, profile = 1, section = 1, view3d = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en",
-            pin = "0000", brightness = 1, corner = "br", size = "medium" }
+            pin = "0000", brightness = 1, corner = "br", size = "medium", rotator = false }
     end
     defaults()
     -- elke tekst met woorden die buiten het Nederlands onvertaald op het scherm komt (aan het eind nagekeken)
@@ -514,6 +514,56 @@ local ok, err = xpcall(function()
         assert(top.n[2] > 0.99, machine .. ": het hoogste vlakke vlak wijst niet omhoog")
         log("%s: %d vlakken", machine, #faces)
     end
+    -- het draaikantelstuk: zonder draai of kanteling dezelfde bak als in het vlak van de giek; gekanteld en gedraaid
+    -- liggen de hoeken van de bak precies op links en rechts van de snijkant (uit: niet)
+    vehicle.spec_earthworks.machine = "excavator"
+    local function facesWith(e, rotator)
+        tf.scan = function() return { bucket = { name = "Afwerkbak" }, edge = e } end
+        Scr.settings.rotator = rotator
+        return Scr.machineFaces(Scr.getState(vehicle))
+    end
+    local level = { center = { 0, 99.5, 6 }, left = { 0.75, 99.5, 6 }, right = { -0.75, 99.5, 6 }, forward = { 0, -0.5, -0.866 }, width = 1.5 }
+    local off, on = facesWith(level, false), facesWith(level, true)
+    assert(#off == #on, "met het draaikantelstuk een ander aantal vlakken")
+    for i = 1, #off do
+        for k = 1, #off[i].pts do
+            for c = 1, 3 do
+                assert(math.abs(off[i].pts[k][c] - on[i].pts[k][c]) < 1e-9, "een rechte bak met draaikantelstuk wijkt af bij vlak " .. i)
+            end
+            assert(math.abs(off[i].n[1] - on[i].n[1]) + math.abs(off[i].n[2] - on[i].n[2]) + math.abs(off[i].n[3] - on[i].n[3]) < 1e-9, "normaal " .. i)
+        end
+    end
+    -- 30 graden gekanteld (links hoger) en 25 graden gedraaid
+    local ca, sa = math.cos(math.rad(25)), math.sin(math.rad(25))
+    local hx, hy = 0.75 * math.cos(math.rad(30)), 0.75 * math.sin(math.rad(30))
+    local tl, tr = { hx * ca, 99.5 + hy, 6 - hx * sa }, { -hx * ca, 99.5 - hy, 6 + hx * sa }
+    local f = { -0.866 * sa, -0.5, -0.866 * ca } -- de tanden, mee gedraaid; hieronder haaks op de gekantelde snijkant
+    local r = { (tr[1] - tl[1]) / 1.5, (tr[2] - tl[2]) / 1.5, (tr[3] - tl[3]) / 1.5 }
+    local d = f[1] * r[1] + f[2] * r[2] + f[3] * r[3]
+    f = { f[1] - r[1] * d, f[2] - r[2] * d, f[3] - r[3] * d }
+    local tilted = { center = { 0, 99.5, 6 }, left = tl, right = tr, forward = f, width = 1.5 }
+    local function corners(faces)
+        local found = { left = false, right = false }
+        for _, f in ipairs(faces) do
+            for _, p in ipairs(f.pts) do
+                for key, q in pairs({ left = tl, right = tr }) do
+                    found[key] = found[key] or (math.abs(p[1] - q[1]) + math.abs(p[2] - q[2]) + math.abs(p[3] - q[3]) < 1e-6)
+                end
+            end
+        end
+        return found.left and found.right
+    end
+    assert(corners(facesWith(tilted, true)), "de bak volgt de gekantelde snijkant niet")
+    assert(not corners(facesWith(tilted, false)), "de bak kantelt mee terwijl het draaikantelstuk uit staat")
+    for _, f in ipairs(facesWith(tilted, true)) do
+        assert(math.abs(math.sqrt(f.n[1] ^ 2 + f.n[2] ^ 2 + f.n[3] ^ 2) - 1) < 1e-6, "gekantelde bak: een normaal zonder lengte 1")
+    end
+    Scr.settings.layout, Scr.settings.slots, Scr.settings.yaw, Scr.settings.tilt, Scr.settings.zooms.view3d = 1, { "view3d" }, 60, 25, 0.5
+    draws = {}
+    Earthworks.onDraw(vehicle)
+    save("draws_draaikantel.txt")
+    log("draaikantelstuk: rechte bak gelijk, gekantelde bak volgt de snijkant")
+    defaults()
     -- de wiellader met een laadbak voor zich, de tanden vooruit, en een knik naar rechts
     local scan = tf.scan
     tf.scan = function()
@@ -688,6 +738,8 @@ local ok, err = xpcall(function()
     click("set", "corner", -1)
     click("set", "size", 1)
     assert(Scr.settings.corner == "bl" and Scr.settings.size == "large", "hoek / grootte instellen")
+    click("set", "rotator", nil)
+    assert(Scr.settings.rotator == true, "het draaikantelstuk gaat niet aan")
     draws = {}
     listen("draw")
     save("draws_menu_scherm.txt")
@@ -900,7 +952,7 @@ local ok, err = xpcall(function()
         and saved["earthworks.view3dZoom"] == "0.90" and saved["earthworks.sectionZoom"] == "0.50" and saved["earthworks.beep"] == "true" and saved["earthworks.beepVolume"] == "0.8"
         and saved["earthworks.guidePoint"] == "two" and saved["earthworks.overcut"] == "false" and saved["earthworks.lineGuidance"] == "true"
         and saved["earthworks.language"] == "de" and saved["earthworks.pin"] == "2468" and saved["earthworks.brightness"] == "0.7"
-        and saved["earthworks.outsideCorner"] == "bl" and saved["earthworks.outsideSize"] == "large", "niet goed bewaard")
+        and saved["earthworks.outsideCorner"] == "bl" and saved["earthworks.outsideSize"] == "large" and saved["earthworks.tiltRotator"] == "true", "niet goed bewaard")
     defaults()
     Scr.loadSettings()
     assert(Scr.settings.layout == 1 and Scr.settings.slots[1] == "view3d" and Scr.settings.above == 0.03 and Scr.settings.below == 0

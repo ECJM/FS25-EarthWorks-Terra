@@ -75,10 +75,11 @@ Screen.VIEW_INFO = {
 -- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
 -- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
 -- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
+-- rotator: een draaikantelstuk; de bak draait en kantelt dan mee in het beeld (Screen.rotatorPart).
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
     zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
     beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1,
-    corner = "br", size = "medium" }
+    corner = "br", size = "medium", rotator = false }
 -- Van buitenaf (third person): het werkscherm als venster in een hoek van het beeld; breedte = deel van het beeld
 Screen.CORNERS = { "br", "tr", "tl", "bl", "off" }
 Screen.CORNER_NAMES = { br = "RECHTSONDER", tr = "RECHTSBOVEN", tl = "LINKSBOVEN", bl = "LINKSONDER", off = "UIT" }
@@ -137,6 +138,8 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "RECHTSONDER", "BOTTOM RIGHT", "UNTEN RECHTS" }, { "RECHTSBOVEN", "TOP RIGHT", "OBEN RECHTS" },
     { "LINKSBOVEN", "TOP LEFT", "OBEN LINKS" }, { "LINKSONDER", "BOTTOM LEFT", "UNTEN LINKS" },
     { "KLEIN", "SMALL", "KLEIN" }, { "MIDDEL", "MEDIUM", "MITTEL" }, { "GROOT", "LARGE", "GROSS" },
+    { "BAK IN 3D", "BUCKET IN 3D", "LÖFFEL IN 3D" }, { "DRAAIKANTELSTUK", "TILTROTATOR", "TILTROTATOR" },
+    { "DE BAK DRAAIT EN KANTELT MEE", "THE BUCKET ROTATES AND TILTS ALONG", "DER LÖFFEL DREHT UND KIPPT MIT" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -344,7 +347,7 @@ function Screen.loadSettings()
         if Screen.SIZE_NAMES[xml:getString("earthworks.outsideSize")] ~= nil then
             S.size = xml:getString("earthworks.outsideSize")
         end
-        for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
+        for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance", rotator = "tiltRotator" }) do
             local v = xml:getString("earthworks." .. name)
             if v == "true" or v == "false" then
                 S[key] = v == "true"
@@ -384,7 +387,7 @@ function Screen.saveSettings()
             xml:setString("earthworks.brightness", string.format("%.1f", S.brightness))
             xml:setString("earthworks.outsideCorner", S.corner)
             xml:setString("earthworks.outsideSize", S.size)
-            for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
+            for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance", rotator = "tiltRotator" }) do
                 xml:setString("earthworks." .. name, tostring(S[key] == true))
             end
             xml:save()
@@ -1357,6 +1360,32 @@ end
 
 -- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
 -- Eén keer per beeld (s), voor alle aanzichten.
+-- Draaikantelstuk (in het menu aan): de bak in zijn echte stand, uit de snijkant: de tanden (forward) en links-rechts.
+-- Geeft het deel voor machineFaces met een eigen assenstelsel, of nil (optie uit, of de snijkant geeft geen stand).
+-- Zonder draai of kanteling is dit precies de bak in het vlak van de giek.
+function Screen.rotatorPart(e, profile)
+    if not Screen.settings.rotator then
+        return nil
+    end
+    local f, r = e.forward, { e.right[1] - e.left[1], e.right[2] - e.left[2], e.right[3] - e.left[3] }
+    local fl, width = math.sqrt(f[1] ^ 2 + f[2] ^ 2 + f[3] ^ 2), math.sqrt(r[1] ^ 2 + r[2] ^ 2 + r[3] ^ 2)
+    if fl < 0.1 then
+        return nil
+    end
+    f = { f[1] / fl, f[2] / fl, f[3] / fl }
+    local d = r[1] * f[1] + r[2] * f[2] + r[3] * f[3] -- rechts haaks op de tanden
+    r = { r[1] - f[1] * d, r[2] - f[2] * d, r[3] - f[3] * d }
+    local rl = math.sqrt(r[1] ^ 2 + r[2] ^ 2 + r[3] ^ 2)
+    if rl < 0.1 then
+        return nil
+    end
+    r = { r[1] / rl, r[2] / rl, r[3] / rl }
+    -- het profiel van de bak loopt van de snijkant terug (-f) en omhoog (r x f, zoals in het vlak van de giek)
+    local up = { r[2] * f[3] - r[3] * f[2], r[3] * f[1] - r[1] * f[3], r[1] * f[2] - r[2] * f[1] }
+    local hw = math.max(width * 0.5, 0.3)
+    return { { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, profile, -hw, hw, "machineDark" }
+end
+
 function Screen.machineFaces(s)
     if s.faces ~= nil then
         return s.faces
@@ -1461,21 +1490,24 @@ function Screen.machineFaces(s)
                 parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), -pin[4], "trackDark")
             end
         end
-        parts[#parts + 1] = { frame, poly, -hw, hw, "machineDark" }
+        parts[#parts + 1] = Screen.rotatorPart(e, M.bucket) or { frame, poly, -hw, hw, "machineDark" }
     end
     local faces = {}
     for _, part in ipairs(parts) do
         local poly, s0, s1, color = part[2], part[3], part[4], C[part[5]]
-        local ox, oz, ax, az = s.mx, s.mz, s.dx, s.dz
-        if part[1] == "track" then
-            ax, az = s.fx, s.fz
+        -- het assenstelsel van het deel: O + A * langs + U * omhoog + R * opzij (R = rechts)
+        local O, A, U, R = { s.mx, s.ground, s.mz }, { s.dx, 0, s.dz }, { 0, 1, 0 }, nil
+        if type(part[1]) == "table" then -- een eigen stand (de bak aan een draaikantelstuk)
+            O, A, U, R = part[1].o, part[1].a, part[1].u, part[1].r
+        elseif part[1] == "track" then
+            A = { s.fx, 0, s.fz }
         elseif part[1] == "front" then
-            ox, oz, ax, az = front.x, front.z, front.dx, front.dz
+            O, A = { front.x, s.ground, front.z }, { front.dx, 0, front.dz }
         end
-        local rx, rz = -az, ax
+        R = R or { -A[3], 0, A[1] }
         local function at(i, side)
             local a, u = poly[2 * i - 1], poly[2 * i]
-            return { ox + ax * a + rx * side, s.ground + u, oz + az * a + rz * side }
+            return { O[1] + A[1] * a + U[1] * u + R[1] * side, O[2] + A[2] * a + U[2] * u + R[2] * side, O[3] + A[3] * a + U[3] * u + R[3] * side }
         end
         local function add(pts, nx, ny, nz)
             local c = { 0, 0, 0 }
@@ -1491,8 +1523,8 @@ function Screen.machineFaces(s)
             area = area + poly[2 * i - 1] * poly[2 * j] - poly[2 * j - 1] * poly[2 * i]
             cap0[i], cap1[i] = at(i, s0), at(i, s1)
         end
-        add(cap0, -rx, 0, -rz)
-        add(cap1, rx, 0, rz)
+        add(cap0, -R[1], -R[2], -R[3])
+        add(cap1, R[1], R[2], R[3])
         local o = area > 0 and 1 or -1 -- naar buiten: rechts van de rand als de doorsnede met de klok mee loopt
         for i = 1, n do
             local j = i % n + 1
@@ -1500,7 +1532,7 @@ function Screen.machineFaces(s)
             local l = math.sqrt(da * da + du * du)
             if l > 1e-6 then
                 local na, nu = o * du / l, -o * da / l
-                add({ at(i, s0), at(j, s0), at(j, s1), at(i, s1) }, ax * na, nu, az * na)
+                add({ at(i, s0), at(j, s0), at(j, s1), at(i, s1) }, A[1] * na + U[1] * nu, A[2] * na + U[2] * nu, A[3] * na + U[3] * nu)
             end
         end
     end
@@ -2438,12 +2470,15 @@ function Screen.drawMenuControls(g, m, s)
         g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
     elseif m.popup == "screen" then
         local x, y = 290, 40
-        window(x, y, 192, 117)
+        window(x, y, 192, 175)
         g.text("SCHERM", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "HELDERHEID", "brightness", string.format("%d %%", math.floor(S.brightness * 100 + 0.5)))
         g.text("VAN BUITEN (THIRD PERSON)", x + 8, y + 59, 6, C.label, true, 0, 176)
         setting(x, y + 65, "HOEK", "corner", Screen.CORNER_NAMES[S.corner], 56)
         setting(x, y + 91, "GROOTTE", "size", Screen.SIZE_NAMES[S.size], 56)
+        g.text("BAK IN 3D", x + 8, y + 131, 6, C.label, true, 0, 176)
+        setting(x, y + 137, "DRAAIKANTELSTUK", "rotator", onOff("rotator"), 104)
+        g.text("DE BAK DRAAIT EN KANTELT MEE", x + 8, y + 169, 4.5, C.label, false, 0, 176)
     elseif m.popup == "lang" then
         local x, y = 336, 40
         window(x, y, 192, 86)
