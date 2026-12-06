@@ -75,16 +75,20 @@ Screen.VIEW_INFO = {
 -- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
 -- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
 -- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
--- rotator: een draaikantelstuk; het beeld tekent het dan, en de bak draait en kantelt mee (Screen.rotatorFrame).
+-- rotator: wat er tussen steel en bak zit (Screen.COUPLERS); het beeld tekent het, en de bak kantelt (en draait) mee.
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
     zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
     beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1,
-    corner = "br", size = "medium", rotator = false }
+    corner = "br", size = "medium", rotator = "fixed" }
 -- Van buitenaf (third person): het werkscherm als venster in een hoek van het beeld; breedte = deel van het beeld
 Screen.CORNERS = { "br", "tr", "tl", "bl", "off" }
 Screen.CORNER_NAMES = { br = "RECHTSONDER", tr = "RECHTSBOVEN", tl = "LINKSBOVEN", bl = "LINKSONDER", off = "UIT" }
 Screen.SIZES = { "small", "medium", "large" }
 Screen.SIZE_NAMES = { small = "KLEIN", medium = "MIDDEL", large = "GROOT" }
+Screen.COUPLERS = { "fixed", "tilt", "rotator" }
+Screen.COUPLER_NAMES = { fixed = "VASTE BAK", tilt = "KANTELSTUK", rotator = "DRAAIKANTELSTUK" }
+Screen.COUPLER_HINTS = { fixed = "DE BAK STAAT VAST AAN DE STEEL", tilt = "DE BAK KANTELT MEE", rotator = "DE BAK DRAAIT EN KANTELT MEE" }
+Screen.COUPLER_HEIGHT = { fixed = 0, tilt = 0.4, rotator = 0.6 } -- de hoogte tussen steel en bak (m)
 Screen.SIZE_WIDTH = { small = 0.2, medium = 0.28, large = 0.38 }
 Screen.POINTS = { "left", "center", "right", "two" }
 Screen.POINT_NAMES = { left = "LINKS", center = "MIDDEN", right = "RECHTS", two = "2 PUNTEN" }
@@ -140,6 +144,9 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "KLEIN", "SMALL", "KLEIN" }, { "MIDDEL", "MEDIUM", "MITTEL" }, { "GROOT", "LARGE", "GROSS" },
     { "BAK IN 3D", "BUCKET IN 3D", "LÖFFEL IN 3D" }, { "DRAAIKANTELSTUK", "TILTROTATOR", "TILTROTATOR" },
     { "DE BAK DRAAIT EN KANTELT MEE", "THE BUCKET ROTATES AND TILTS ALONG", "DER LÖFFEL DREHT UND KIPPT MIT" },
+    { "STEEL", "STICK", "STIEL" }, { "VASTE BAK", "FIXED BUCKET", "FESTER LÖFFEL" }, { "KANTELSTUK", "TILT COUPLER", "SCHWENKADAPTER" },
+    { "DE BAK KANTELT MEE", "THE BUCKET TILTS ALONG", "DER LÖFFEL KIPPT MIT" },
+    { "DE BAK STAAT VAST AAN DE STEEL", "THE BUCKET IS FIXED TO THE STICK", "DER LÖFFEL SITZT FEST AM STIEL" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -347,7 +354,11 @@ function Screen.loadSettings()
         if Screen.SIZE_NAMES[xml:getString("earthworks.outsideSize")] ~= nil then
             S.size = xml:getString("earthworks.outsideSize")
         end
-        for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance", rotator = "tiltRotator" }) do
+        local coupler = xml:getString("earthworks.tiltRotator") -- vroeger aan / uit (true = draaikantelstuk)
+        if coupler == "true" or Screen.COUPLER_NAMES[coupler] ~= nil then
+            S.rotator = coupler == "true" and "rotator" or coupler
+        end
+        for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
             local v = xml:getString("earthworks." .. name)
             if v == "true" or v == "false" then
                 S[key] = v == "true"
@@ -387,7 +398,8 @@ function Screen.saveSettings()
             xml:setString("earthworks.brightness", string.format("%.1f", S.brightness))
             xml:setString("earthworks.outsideCorner", S.corner)
             xml:setString("earthworks.outsideSize", S.size)
-            for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance", rotator = "tiltRotator" }) do
+            xml:setString("earthworks.tiltRotator", S.rotator)
+            for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
                 xml:setString("earthworks." .. name, tostring(S[key] == true))
             end
             xml:save()
@@ -1358,40 +1370,50 @@ local function beam(a0, u0, a1, u1, h0, h1)
     return { a0 + na * h0, u0 + nu * h0, a1 + na * h1, u1 + nu * h1, a1 - na * h1, u1 - nu * h1, a0 - na * h0, u0 - nu * h0 }
 end
 
--- Draaikantelstuk (in het menu aan): de bak in zijn echte stand, uit de snijkant: de tanden (forward) en links-rechts.
--- Geeft het assenstelsel van de bak voor machineFaces (o, a, u, r zoals daar) en de halve breedte, of nil (optie uit,
--- of de snijkant geeft geen stand). Zonder draai of kanteling is dit precies de bak in het vlak van de giek.
-Screen.ROTATOR = 0.6 -- de hoogte van het draaikantelstuk tussen steel en bak (m)
-function Screen.rotatorFrame(e)
-    if not Screen.settings.rotator then
+-- Een kantelstuk of draaikantelstuk (in het menu): de bak in zijn echte stand, uit de snijkant: de tanden (forward) en
+-- links-rechts. plane: het vlak van de giek (zie machineFaces). Geeft het assenstelsel van de bak voor machineFaces (o, a,
+-- u, r zoals daar) en de halve breedte, of nil (vaste bak, of de snijkant geeft geen stand). Zonder draai of kanteling
+-- is dit precies de bak in het vlak van de giek. Een kantelstuk draait niet: de bak kantelt alleen om de kantelas, die
+-- haaks op de steel in het vlak van de giek ligt (u van plane); de draai uit de snijkant valt dan weg.
+function Screen.rotatorFrame(e, plane)
+    local kind = Screen.settings.rotator
+    if kind ~= "tilt" and kind ~= "rotator" then
         return nil
     end
     local f, r = e.forward, { e.right[1] - e.left[1], e.right[2] - e.left[2], e.right[3] - e.left[3] }
     local fl, width = math.sqrt(f[1] ^ 2 + f[2] ^ 2 + f[3] ^ 2), math.sqrt(r[1] ^ 2 + r[2] ^ 2 + r[3] ^ 2)
-    if fl < 0.1 then
+    if kind == "tilt" then
+        f = plane.u -- de kantelas: rechts komt haaks daarop, en de bak volgt uit rechts en de as
+    elseif fl < 0.1 then
         return nil
+    else
+        f = { f[1] / fl, f[2] / fl, f[3] / fl }
     end
-    f = { f[1] / fl, f[2] / fl, f[3] / fl }
-    local d = r[1] * f[1] + r[2] * f[2] + r[3] * f[3] -- rechts haaks op de tanden
+    local d = r[1] * f[1] + r[2] * f[2] + r[3] * f[3] -- rechts haaks op de tanden (of de kantelas)
     r = { r[1] - f[1] * d, r[2] - f[2] * d, r[3] - f[3] * d }
     local rl = math.sqrt(r[1] ^ 2 + r[2] ^ 2 + r[3] ^ 2)
     if rl < 0.1 then
         return nil
     end
     r = { r[1] / rl, r[2] / rl, r[3] / rl }
+    local hw = math.max(width * 0.5, 0.3)
+    if kind == "tilt" then -- het profiel: terug = rechts x as, omhoog = de as (zo is ongekanteld gelijk aan plane)
+        return { o = e.center, a = { r[2] * f[3] - r[3] * f[2], r[3] * f[1] - r[1] * f[3], r[1] * f[2] - r[2] * f[1] }, u = f, r = r }, hw
+    end
     -- het profiel van de bak loopt van de snijkant terug (-f) en omhoog (r x f, zoals in het vlak van de giek)
     local up = { r[2] * f[3] - r[3] * f[2], r[3] * f[1] - r[1] * f[3], r[1] * f[2] - r[2] * f[1] }
-    return { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, math.max(width * 0.5, 0.3)
+    return { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, hw
 end
 
--- Het draaikantelstuk tussen steel en bak, als delen voor machineFaces. plane: het vlak van de giek (vast aan de
--- steel), own: de stand van de bak (draait en kantelt mee); in beide u vanaf de snijkant terug en v haaks daarop, net
--- als het profiel van de bak. pin, link: waar steel en bakstang aan de bak zouden zitten; H: de hoogte.
--- Van onder naar boven: het snelwisselplaatje met vergrendeling op de bak, de draaikrans met bouten, het ronde
--- draaihuis met flens, de kantelwieg met kantelas en aan elke kant een ronde kantelcilinder, vier slangen, en de
--- beugel aan de steel met de pennen (bus, pen en moer) van de steel en de bakstang.
-function Screen.rotatorParts(parts, plane, own, pin, link, H)
+-- Het kantelstuk of draaikantelstuk tussen steel en bak, als delen voor machineFaces. plane: het vlak van de giek (vast
+-- aan de steel), own: de stand van de bak (kantelt en draait mee); in beide u vanaf de snijkant terug en v haaks daarop,
+-- net als het profiel van de bak. pin, link: waar steel en bakstang aan de bak zouden zitten; H: de hoogte.
+-- Van onder naar boven: het snelwisselplaatje met vergrendeling op de bak (bij een kantelstuk met bouten), bij een
+-- draaikantelstuk de draaikrans met bouten en het ronde draaihuis met flens, de kantelwieg met kantelas en twee
+-- kantelcilinders, vier slangen, en de beugel aan de steel met de pennen (bus, pen en moer) van de steel en de bakstang.
+function Screen.rotatorParts(parts, plane, own, pin, link, H, kind)
     local p, q = pin[1], pin[2]
+    local b = p + H - 0.2 -- de onderkant van de beugel: daaronder kantelt (en draait) alles met de bak mee
     local n, c = 32, 0.03 -- zijden van een rond deel, afschuining van de hoeken
     local function box(u0, u1, v0, v1)
         return { u0 + c, v0, u1 - c, v0, u1, v0 + c, u1, v1 - c, u1 - c, v1, u0 + c, v1, u0, v1 - c, u0, v0 + c }
@@ -1400,30 +1422,39 @@ function Screen.rotatorParts(parts, plane, own, pin, link, H)
         local o = { own.o[1] + own.u[1] * v + own.r[1] * side, own.o[2] + own.u[2] * v + own.r[2] * side, own.o[3] + own.u[3] * v + own.r[3] * side }
         parts[#parts + 1] = { { o = o, a = own.r, u = own.u, r = own.a }, disc(0, 0, r, sides), u0, u1, color }
     end
+    local wedge = kind == "rotator" and b - 0.1 or p + 0.06 -- de onderkant van de kantelwieg
     parts[#parts + 1] = { own, box(p - 0.06, p + 0.06, q - 0.34, q + 0.3), -0.4, 0.4, "trackDark" } -- snelwissel
     parts[#parts + 1] = { own, disc(p, q + 0.33, 0.04, 12), -0.34, 0.34, "cylinder" }                 -- vergrendeling
-    tube(p + 0.06, p + 0.14, q, 0, 0.33, n, "rod")                                                   -- draaikrans
-    for i = 1, 20 do
-        local t = (i - 0.5) / 20 * 2 * math.pi
-        tube(p + 0.14, p + 0.165, q + math.sin(t) * 0.3, math.cos(t) * 0.3, 0.018, 6, "trackDark")
+    if kind == "rotator" then
+        tube(p + 0.06, p + 0.14, q, 0, 0.33, n, "rod")                                                   -- draaikrans
+        for i = 1, 20 do
+            local t = (i - 0.5) / 20 * 2 * math.pi
+            tube(p + 0.14, p + 0.165, q + math.sin(t) * 0.3, math.cos(t) * 0.3, 0.018, 6, "trackDark")
+        end
+        tube(p + 0.14, wedge, q, 0, 0.27, n, "steel")                                                   -- draaihuis
+        tube(wedge - 0.03, wedge, q, 0, 0.3, n, "counter")
+    else -- bouten op de snelwissel, voor en achter de wieg
+        for _, side in ipairs({ -0.3, -0.1, 0.1, 0.3 }) do
+            for _, v in ipairs({ q - 0.32, q + 0.28 }) do
+                tube(p + 0.06, p + 0.085, v, side, 0.015, 6, "rod")
+            end
+        end
     end
-    tube(p + 0.14, p + 0.3, q, 0, 0.27, n, "steel")                                                 -- draaihuis
-    tube(p + 0.27, p + 0.3, q, 0, 0.3, n, "counter")
-    parts[#parts + 1] = { own, box(p + 0.3, p + 0.4, q - 0.3, q + 0.26), -0.36, 0.36, "trackDark" }  -- kantelwieg
-    local o = { own.o[1] + own.a[1] * (p + 0.35), own.o[2] + own.a[2] * (p + 0.35), own.o[3] + own.a[3] * (p + 0.35) }
-    parts[#parts + 1] = { { o = o, a = own.r, u = own.a, r = own.u }, disc(0, 0, 0.07, n / 2), q - 0.36, q + 0.32, "rod" } -- kantelas
-    for _, side in ipairs({ 0.42, -0.42 }) do -- de kantelcilinders: het huis, de kop en de blanke stang naar de beugel
-        tube(p + 0.3, p + 0.48, q + 0.16, side, 0.055, n / 2, "cylinder")
-        tube(p + 0.46, p + 0.49, q + 0.16, side, 0.065, n / 2, "steel")
-        tube(p + 0.49, p + H - 0.04, q + 0.16, side, 0.025, n / 4, "rod")
+    for _, s in ipairs({ 0.42, -0.42 }) do -- de kantelcilinders: het huis, de kop en de blanke stang naar de beugel
+        tube(wedge, wedge + 0.18, q + 0.16, s, 0.055, n / 2, "cylinder")
+        tube(wedge + 0.16, wedge + 0.19, q + 0.16, s, 0.065, n / 2, "steel")
+        tube(wedge + 0.19, p + H - 0.04, q + 0.16, s, 0.025, n / 4, "rod")
     end
     for _, side in ipairs({ -0.16, -0.06, 0.06, 0.16 }) do                                           -- slangen
-        tube(p + 0.3, p + H + 0.05, q + 0.3, side, 0.014, 6, "grille")
+        tube(wedge, p + H + 0.05, q + 0.3, side, 0.014, 6, "grille")
     end
-    local ear = { p + 0.4, q - 0.34, p + H, q - 0.34, p + H + 0.12, q - 0.22, link[1] + H + 0.12, link[2] + 0.04, link[1] + H + 0.04, link[2] + 0.12, p + 0.4, link[2] + 0.06 }
+    parts[#parts + 1] = { own, box(wedge, b, q - 0.3, q + 0.26), -0.36, 0.36, kind == "rotator" and "trackDark" or "steel" } -- kantelwieg
+    local o = { own.o[1] + own.a[1] * (b - 0.05), own.o[2] + own.a[2] * (b - 0.05), own.o[3] + own.a[3] * (b - 0.05) }
+    parts[#parts + 1] = { { o = o, a = own.r, u = own.a, r = own.u }, disc(0, 0, 0.07, n / 2), q - 0.36, q + 0.32, "rod" } -- kantelas
+    local ear = { b, q - 0.34, p + H, q - 0.34, p + H + 0.12, q - 0.22, link[1] + H + 0.12, link[2] + 0.04, link[1] + H + 0.04, link[2] + 0.12, b, link[2] + 0.06 }
     parts[#parts + 1] = { plane, ear, 0.24, 0.32, "steel" }                                           -- beugel
     parts[#parts + 1] = { plane, ear, -0.32, -0.24, "steel" }
-    parts[#parts + 1] = { plane, box(p + 0.4, p + 0.48, q - 0.3, q + 0.1), -0.24, 0.24, "trackDark" }
+    parts[#parts + 1] = { plane, box(b, b + 0.08, q - 0.3, q + 0.1), -0.24, 0.24, "trackDark" }
     for _, at in ipairs({ { p + H, q, 0.09 }, { link[1] + H, link[2], 0.08 } }) do                    -- pennen
         parts[#parts + 1] = { plane, disc(at[1], at[2], at[3] + 0.03, n / 2), 0.32, 0.36, "steel" }
         parts[#parts + 1] = { plane, disc(at[1], at[2], at[3] + 0.03, n / 2), -0.36, -0.32, "steel" }
@@ -1475,8 +1506,8 @@ function Screen.machineFaces(s)
             return out
         end
         local poly = inPlane(M.bucket)
-        -- een draaikantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
-        local rotator = (Screen.settings.rotator and M.lift == nil) and Screen.ROTATOR or 0
+        -- een (draai)kantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
+        local rotator = M.lift == nil and Screen.COUPLER_HEIGHT[Screen.settings.rotator] or 0
         local ba, bu = bucket(M.pin[1] + rotator, M.pin[2])
         local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
         local function unit(da, du)
@@ -1545,10 +1576,10 @@ function Screen.machineFaces(s)
                 parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), -pin[4], "trackDark")
             end
         end
-        local own, ownHw = Screen.rotatorFrame(e)
-        if rotator > 0 then -- het draaikantelstuk: boven vast aan de steel, onder draait en kantelt het met de bak mee
-            local plane = { o = { ox + ax * ta, s.ground + tu, oz + az * ta }, a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
-            Screen.rotatorParts(parts, plane, own or plane, M.pin, M.link, rotator)
+        local plane = { o = { ox + ax * ta, s.ground + tu, oz + az * ta }, a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
+        local own, ownHw = Screen.rotatorFrame(e, plane)
+        if rotator > 0 then -- boven vast aan de steel, onder kantelt (en draait) het met de bak mee
+            Screen.rotatorParts(parts, plane, own or plane, M.pin, M.link, rotator, Screen.settings.rotator)
         end
         parts[#parts + 1] = own and { own, M.bucket, -ownHw, ownHw, "machineDark" } or { frame, poly, -hw, hw, "machineDark" }
     end
@@ -2349,6 +2380,8 @@ function Screen.menuApply(id, dir)
         S.corner = cycle(Screen.CORNERS, S.corner, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "size" then
         S.size = cycle(Screen.SIZES, S.size, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "rotator" then
+        S.rotator = cycle(Screen.COUPLERS, S.rotator, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "volume" then
         S.volume = math.clamp(math.floor(S.volume * 10 + 0.5) / 10 + dir * 0.1, 0.1, 1)
         Screen.playBeep("on") -- meteen horen hoe hard
@@ -2537,8 +2570,8 @@ function Screen.drawMenuControls(g, m, s)
         setting(x, y + 65, "HOEK", "corner", Screen.CORNER_NAMES[S.corner], 56)
         setting(x, y + 91, "GROOTTE", "size", Screen.SIZE_NAMES[S.size], 56)
         g.text("BAK IN 3D", x + 8, y + 131, 6, C.label, true, 0, 176)
-        setting(x, y + 137, "DRAAIKANTELSTUK", "rotator", onOff("rotator"), 104)
-        g.text("DE BAK DRAAIT EN KANTELT MEE", x + 8, y + 169, 4.5, C.label, false, 0, 176)
+        setting(x, y + 137, "STEEL", "rotator", Screen.COUPLER_NAMES[S.rotator], 56)
+        g.text(Screen.COUPLER_HINTS[S.rotator], x + 8, y + 169, 4.5, C.label, false, 0, 176)
     elseif m.popup == "lang" then
         local x, y = 336, 40
         window(x, y, 192, 86)
