@@ -1361,7 +1361,7 @@ end
 -- Draaikantelstuk (in het menu aan): de bak in zijn echte stand, uit de snijkant: de tanden (forward) en links-rechts.
 -- Geeft het assenstelsel van de bak voor machineFaces (o, a, u, r zoals daar) en de halve breedte, of nil (optie uit,
 -- of de snijkant geeft geen stand). Zonder draai of kanteling is dit precies de bak in het vlak van de giek.
-Screen.ROTATOR = 0.45 -- de hoogte van het draaikantelstuk tussen steel en bak (m)
+Screen.ROTATOR = 0.6 -- de hoogte van het draaikantelstuk tussen steel en bak (m)
 function Screen.rotatorFrame(e)
     if not Screen.settings.rotator then
         return nil
@@ -1382,6 +1382,39 @@ function Screen.rotatorFrame(e)
     -- het profiel van de bak loopt van de snijkant terug (-f) en omhoog (r x f, zoals in het vlak van de giek)
     local up = { r[2] * f[3] - r[3] * f[2], r[3] * f[1] - r[1] * f[3], r[1] * f[2] - r[2] * f[1] }
     return { o = e.center, a = { -f[1], -f[2], -f[3] }, u = up, r = r }, math.max(width * 0.5, 0.3)
+end
+
+-- Het draaikantelstuk tussen steel en bak, als delen voor machineFaces. plane: het vlak van de giek (vast aan de
+-- steel), own: de stand van de bak (draait en kantelt mee); in beide u vanaf de snijkant terug en v haaks daarop, net
+-- als het profiel van de bak. pin, link: waar steel en bakstang aan de bak zouden zitten; H: de hoogte.
+-- Van onder naar boven: het snelwisselplaatje op de bak, de draaikrans, het ronde draaihuis, de kantelwieg met aan elke
+-- kant een kantelcilinder, en de beugel aan de steel met de pennen van de steel en de bakstang.
+function Screen.rotatorParts(parts, plane, own, pin, link, H)
+    local p, q = pin[1], pin[2]
+    local function box(u0, u1, v0, v1)
+        return { u0, v0, u1, v0, u1, v1, u0, v1 }
+    end
+    local function round(u0, u1, r, color) -- een ronde schijf om de draai-as: de as (a van de bak) wordt hier 'opzij'
+        local o = { own.o[1] + own.u[1] * q, own.o[2] + own.u[2] * q, own.o[3] + own.u[3] * q }
+        parts[#parts + 1] = { { o = o, a = own.r, u = own.u, r = own.a }, disc(0, 0, r, 16), u0, u1, color }
+    end
+    parts[#parts + 1] = { own, box(p - 0.06, p + 0.06, q - 0.34, q + 0.3), -0.4, 0.4, "trackDark" } -- snelwissel
+    round(p + 0.06, p + 0.14, 0.33, "rod")                                                           -- draaikrans
+    round(p + 0.14, p + 0.3, 0.27, "steel")                                                         -- draaihuis
+    parts[#parts + 1] = { own, box(p + 0.3, p + 0.4, q - 0.3, q + 0.26), -0.36, 0.36, "trackDark" }  -- kantelwieg
+    for _, side in ipairs({ 1, -1 }) do -- de kantelcilinders: het huis en de blanke stang naar de beugel
+        local s0, s1 = side > 0 and 0.37 or -0.47, side > 0 and 0.47 or -0.37
+        parts[#parts + 1] = { own, beam(p + 0.3, q + 0.16, p + 0.48, q + 0.16, 0.06, 0.06), s0, s1, "cylinder" }
+        parts[#parts + 1] = { own, beam(p + 0.48, q + 0.16, p + H - 0.04, q + 0.16, 0.03, 0.03), s0 + 0.02 * side, s1 - 0.02 * side, "rod" }
+    end
+    local ear = { p + 0.4, q - 0.34, p + H + 0.1, q - 0.22, link[1] + H + 0.1, link[2] + 0.1, p + 0.4, link[2] + 0.06 }
+    parts[#parts + 1] = { plane, ear, 0.24, 0.32, "steel" }                                           -- beugel
+    parts[#parts + 1] = { plane, ear, -0.32, -0.24, "steel" }
+    parts[#parts + 1] = { plane, box(p + 0.4, p + 0.48, q - 0.3, q + 0.1), -0.24, 0.24, "trackDark" }
+    for _, at in ipairs({ { p + H, q, 0.09 }, { link[1] + H, link[2], 0.08 } }) do                    -- pennen
+        parts[#parts + 1] = plate(plane, disc(at[1], at[2], at[3]), 0.32, "rod")
+        parts[#parts + 1] = plate(plane, disc(at[1], at[2], at[3]), -0.32, "rod")
+    end
 end
 
 -- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
@@ -1498,13 +1531,8 @@ function Screen.machineFaces(s)
         end
         local own, ownHw = Screen.rotatorFrame(e)
         if rotator > 0 then -- het draaikantelstuk: boven vast aan de steel, onder draait en kantelt het met de bak mee
-            local p, q, h = M.pin[1], M.pin[2], rotator * 0.5
-            local function block(u0, u1)
-                return { u0, q - 0.28, u1, q - 0.28, u1, q + 0.28, u0, q + 0.28 }
-            end
-            parts[#parts + 1] = { frame, inPlane(block(p + h, p + rotator + 0.08)), -0.32, 0.32, "trackDark" }
-            parts[#parts + 1] = own and { own, block(p - 0.05, p + h), -0.38, 0.38, "rod" }
-                or { frame, inPlane(block(p - 0.05, p + h)), -0.38, 0.38, "rod" }
+            local plane = { o = { ox + ax * ta, s.ground + tu, oz + az * ta }, a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
+            Screen.rotatorParts(parts, plane, own or plane, M.pin, M.link, rotator)
         end
         parts[#parts + 1] = own and { own, M.bucket, -ownHw, ownHw, "machineDark" } or { frame, poly, -hw, hw, "machineDark" }
     end
