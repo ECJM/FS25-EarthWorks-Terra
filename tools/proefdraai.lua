@@ -555,20 +555,31 @@ local ok, err = xpcall(function()
     local d = f[1] * r[1] + f[2] * r[2] + f[3] * r[3]
     f = { f[1] - r[1] * d, f[2] - r[2] * d, f[3] - r[3] * d }
     local tilted = { center = { 0, 99.5, 6 }, left = tl, right = tr, forward = f, width = 1.5 }
-    local function corners(faces, l, r)
-        local found = { left = false, right = false }
-        for _, f in ipairs(faces) do
-            for _, p in ipairs(f.pts) do
-                for key, q in pairs({ left = l or tl, right = r or tr }) do
-                    found[key] = found[key] or (math.abs(p[1] - q[1]) + math.abs(p[2] - q[2]) + math.abs(p[3] - q[3]) < 1e-6)
-                end
-            end
+    -- de bak (de laatste 9 vlakken): volgt hij de snijkant van l naar r, en hangt hij aan de steel (zijn kantelas ligt
+    -- in het vlak van de giek, waar de arm hem pakt)?
+    local function follows(faces, kind, l, r)
+        local c0, c1 = faces[#faces - 8].pts, faces[#faces - 7].pts -- de linker- en rechterkant van de bak
+        local M = Scr.MODELS.excavator
+        local B = M.bucket
+        local du2, dv2, du4, dv4 = B[3] - B[1], B[4] - B[2], B[7] - B[1], B[8] - B[2]
+        local det = du2 * dv4 - dv2 * du4
+        local k, q = M.pin[1] + Scr.COUPLER_HEIGHT[kind] - 0.25, M.pin[2]
+        local K, edge, want, dot, el, wl = {}, {}, {}, 0, 0, 0
+        for i = 1, 3 do
+            local m1, m2, m4 = (c0[1][i] + c1[1][i]) / 2, (c0[2][i] + c1[2][i]) / 2, (c0[4][i] + c1[4][i]) / 2
+            local a, u = ((m2 - m1) * dv4 - (m4 - m1) * dv2) / det, (du2 * (m4 - m1) - du4 * (m2 - m1)) / det
+            K[i] = m1 + a * (k - B[1]) + u * (q - B[2])
+            edge[i], want[i] = c1[1][i] - c0[1][i], r[i] - l[i]
+            dot, el, wl = dot + edge[i] * want[i], el + edge[i] ^ 2, wl + want[i] ^ 2
         end
-        return found.left and found.right
+        local st = Scr.getState(vehicle)
+        local side = -(K[1] - st.mx) * st.dz + (K[3] - st.mz) * st.dx
+        return dot / math.sqrt(el * wl) > 1 - 1e-9, math.abs(side) < 1e-9
     end
-    assert(corners(facesWith(tilted, "rotator")), "de bak volgt de gekantelde snijkant niet")
-    assert(not corners(facesWith(tilted, "fixed")), "de bak kantelt mee terwijl er een vaste bak aan zit")
-    assert(not corners(facesWith(tilted, "tilt")), "de bak draait mee aan een kantelstuk")
+    local along, hangs = follows(facesWith(tilted, "rotator"), "rotator", tl, tr)
+    assert(along and hangs, "de bak aan het draaikantelstuk volgt de snijkant niet of hangt los")
+    assert(not follows(facesWith(tilted, "fixed"), "fixed", tl, tr), "de bak kantelt mee terwijl er een vaste bak aan zit")
+    assert(not follows(facesWith(tilted, "tilt"), "tilt", tl, tr), "de bak draait mee aan een kantelstuk")
     -- een kantelstuk: 30 graden om de kantelas (haaks op de steel in het vlak van de giek): de bak volgt
     Scr.settings.rotator = "rotator"
     local P = Scr.rotatorFrame(level) -- recht: gelijk aan het vlak van de giek
@@ -579,7 +590,8 @@ local ok, err = xpcall(function()
     local tl2, tr2 = {}, {}
     for i = 1, 3 do tl2[i], tr2[i] = level.center[i] - R2[i] * 0.75, level.center[i] + R2[i] * 0.75 end
     local tiltedOnly = { center = level.center, left = tl2, right = tr2, forward = level.forward, width = 1.5 }
-    assert(corners(facesWith(tiltedOnly, "tilt"), tl2, tr2), "de bak volgt het kantelstuk niet")
+    along, hangs = follows(facesWith(tiltedOnly, "tilt"), "tilt", tl2, tr2)
+    assert(along and hangs, "de bak aan het kantelstuk volgt de snijkant niet of hangt los")
     for _, kind in ipairs({ "rotator", "tilt" }) do
         for _, f in ipairs(facesWith(kind == "tilt" and tiltedOnly or tilted, kind)) do
             assert(math.abs(math.sqrt(f.n[1] ^ 2 + f.n[2] ^ 2 + f.n[3] ^ 2) - 1) < 1e-6, "gekantelde bak: een normaal zonder lengte 1")

@@ -1494,7 +1494,24 @@ function Screen.machineFaces(s)
             fd, fy, fl = M.lift ~= nil and 1 or 0, M.lift ~= nil and 0 or -1, 1
         end
         fd, fy = fd / fl, fy / fl
-        local ta, tu = (e.center[1] - ox) * ax + (e.center[3] - oz) * az, e.center[2] - s.ground
+        -- het vlak van de giek: o = de snijkant (in het vlak), a = terug langs de bak, u = omhoog daarop, r = rechts
+        local plane = { a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
+        -- een (draai)kantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
+        local rotator = M.lift == nil and Screen.COUPLER_HEIGHT[Screen.settings.rotator] or 0
+        local own, ownHw = Screen.rotatorFrame(e, plane)
+        local center = e.center
+        if own ~= nil and rotator > 0 then
+            -- de kantelas zit vast aan de steel: de arm wijst naar die plek op de bak, en de bak hangt eraan (opzij in
+            -- het vlak van de giek geschoven). Zo blijft de bak aan de steel, hoe hij ook draait of kantelt.
+            local k, q = M.pin[1] + rotator - 0.25, M.pin[2]
+            local K = { own.o[1] + own.a[1] * k + own.u[1] * q, own.o[2] + own.a[2] * k + own.u[2] * q, own.o[3] + own.a[3] * k + own.u[3] * q }
+            local side = (K[1] - ox) * plane.r[1] + (K[3] - oz) * plane.r[3]
+            own.o = { own.o[1] - plane.r[1] * side, own.o[2], own.o[3] - plane.r[3] * side }
+            K = { K[1] - plane.r[1] * side, K[2], K[3] - plane.r[3] * side }
+            center = { K[1] - plane.a[1] * k - plane.u[1] * q, K[2] - plane.a[2] * k - plane.u[2] * q, K[3] - plane.a[3] * k - plane.u[3] * q }
+        end
+        local ta, tu = (center[1] - ox) * ax + (center[3] - oz) * az, center[2] - s.ground
+        plane.o = { ox + ax * ta, s.ground + tu, oz + az * ta }
         local function bucket(bu, bv)
             return ta - fd * bu - fy * bv, tu - fy * bu + fd * bv
         end
@@ -1506,8 +1523,6 @@ function Screen.machineFaces(s)
             return out
         end
         local poly = inPlane(M.bucket)
-        -- een (draai)kantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
-        local rotator = M.lift == nil and Screen.COUPLER_HEIGHT[Screen.settings.rotator] or 0
         local ba, bu = bucket(M.pin[1] + rotator, M.pin[2])
         local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
         local function unit(da, du)
@@ -1576,8 +1591,6 @@ function Screen.machineFaces(s)
                 parts[#parts + 1] = plate(frame, disc(pin[1], pin[2], pin[3]), -pin[4], "trackDark")
             end
         end
-        local plane = { o = { ox + ax * ta, s.ground + tu, oz + az * ta }, a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
-        local own, ownHw = Screen.rotatorFrame(e, plane)
         if rotator > 0 then -- boven vast aan de steel, onder kantelt (en draait) het met de bak mee
             Screen.rotatorParts(parts, plane, own or plane, M.pin, M.link, rotator, Screen.settings.rotator)
         end
