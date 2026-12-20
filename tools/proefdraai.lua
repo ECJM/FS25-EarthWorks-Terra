@@ -618,6 +618,36 @@ local ok, err = xpcall(function()
     draws = {}
     Earthworks.onDraw(vehicle)
     save("draws_lader.txt")
+    -- zonder bak: de arm blijft, tot het koppelpunt voor een bak (niet dat van een aanhanger), en er hangt niets aan
+    -- (de hefarmen van de lader liggen 0,55 m naast het midden)
+    tf.scan = function() return {} end
+    AttacherJoints = { JOINTTYPE_WHEELLOADER = 7 }
+    local hitch = { jointType = 1, jointTransform = { pos = { 0, 100.5, -3 } } }
+    for _, machine in ipairs({ "wheelLoader", "wheeledExcavator", "excavator" }) do
+        vehicle.spec_earthworks.machine = machine
+        vehicle.spec_attacherJoints = { attacherJoints = { hitch } }
+        local bare = #Scr.machineFaces(Scr.getState(vehicle)) -- zonder koppelpunt voor een bak: geen arm, geen fout
+        local point = { 3, 100.4, 4 }
+        vehicle.spec_attacherJoints.attacherJoints[2] = { jointType = 7, jointTransform = { pos = point } }
+        for _, kind in ipairs(Scr.COUPLERS) do
+            Scr.settings.rotator = kind
+            local st = Scr.getState(vehicle)
+            local faces, near = Scr.machineFaces(st), math.huge
+            assert(st.m == nil and math.abs(st.dx - 0.6) < 1e-9 and math.abs(st.tip - 5) < 1e-9, machine .. ": de giek wijst zonder bak niet naar het koppelpunt")
+            for i = bare + 1, #faces do
+                local f = faces[i]
+                assert(math.abs(math.sqrt(f.n[1] ^ 2 + f.n[2] ^ 2 + f.n[3] ^ 2) - 1) < 1e-6, machine .. ": zonder bak een normaal zonder lengte 1")
+                near = math.min(near, math.sqrt((f.c[1] - point[1]) ^ 2 + (f.c[2] - point[2]) ^ 2 + (f.c[3] - point[3]) ^ 2))
+            end
+            assert(#faces > bare + 50 and near < 0.6, string.format("%s zonder bak: %d vlakken arm, %.2f m van het koppelpunt", machine, #faces - bare, near))
+        end
+        Scr.settings.rotator = "fixed"
+        draws = {}
+        Earthworks.onDraw(vehicle)
+        save("draws_zonder_bak_" .. machine .. ".txt")
+    end
+    vehicle.spec_attacherJoints = nil
+    log("zonder bak: giek en steel (of hefarmen) tot het koppelpunt")
     tf.scan = scan
     vehicle.spec_earthworks.machine = "wheeledExcavator"
     draws = {}

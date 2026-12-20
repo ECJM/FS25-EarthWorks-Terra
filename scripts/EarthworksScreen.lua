@@ -1474,16 +1474,19 @@ function Screen.machineFaces(s)
     -- de voorwagen van een knikmachine wijst van het knikpunt naar de bak.
     -- shortcut: de achterwagen staat zoals de rootNode; is die bij een lader de voorwagen, dan knikt het beeld niet.
     local front = { x = s.mx + s.fx * (M.joint or 0), z = s.mz + s.fz * (M.joint or 0), dx = s.fx, dz = s.fz }
-    if s.m ~= nil and M.joint ~= nil then
-        local hx, hz = s.m.edge.center[1] - front.x, s.m.edge.center[3] - front.z
+    if s.hand ~= nil and M.joint ~= nil then
+        local hx, hz = s.hand[1] - front.x, s.hand[3] - front.z
         local l = math.sqrt(hx * hx + hz * hz)
         if l > 0.5 then
             front.dx, front.dz = hx / l, hz / l
         end
     end
     local parts = concat(M.parts)
-    if s.m ~= nil then -- de arm in het vlak van de bak: giek, steel en bak, of hefarmen en bak
-        local e = s.m.edge
+    if s.hand ~= nil then -- de arm in het vlak van de bak: giek, steel en bak, of hefarmen en bak
+        -- zonder bak: de arm tot het koppelpunt, met de bakstang in de ruststand
+        local e = s.m ~= nil and s.m.edge or { left = s.hand, center = s.hand, right = s.hand, forward = { 0, 0, 0 } }
+        local pin = s.m ~= nil and M.pin or { 0, 0 }
+        local link = s.m ~= nil and M.link or { M.link[1] - M.pin[1], M.link[2] - M.pin[2] }
         local frame, ox, oz, ax, az = "house", s.mx, s.mz, s.dx, s.dz
         if M.lift ~= nil then
             frame, ox, oz, ax, az = "front", front.x, front.z, front.dx, front.dz
@@ -1497,7 +1500,7 @@ function Screen.machineFaces(s)
         -- het vlak van de giek: o = de snijkant (in het vlak), a = terug langs de bak, u = omhoog daarop, r = rechts
         local plane = { a = { -ax * fd, -fy, -az * fd }, u = { -ax * fy, fd, -az * fy }, r = { -az, 0, ax } }
         -- een (draai)kantelstuk (niet bij een lader) zit tussen steel en bak: de steel en de bakstang pakken er bovenop aan
-        local rotator = M.lift == nil and Screen.COUPLER_HEIGHT[Screen.settings.rotator] or 0
+        local rotator = M.lift == nil and s.m ~= nil and Screen.COUPLER_HEIGHT[Screen.settings.rotator] or 0
         local own, ownHw = Screen.rotatorFrame(e, plane)
         local center = e.center
         if own ~= nil and rotator > 0 then
@@ -1523,7 +1526,7 @@ function Screen.machineFaces(s)
             return out
         end
         local poly = inPlane(M.bucket)
-        local ba, bu = bucket(M.pin[1] + rotator, M.pin[2])
+        local ba, bu = bucket(pin[1] + rotator, pin[2])
         local hw = math.max(math.sqrt((e.right[1] - e.left[1]) ^ 2 + (e.right[3] - e.left[3]) ^ 2) * 0.5, 0.3)
         local function unit(da, du)
             local l = math.max(math.sqrt(da * da + du * du), 0.01)
@@ -1538,7 +1541,7 @@ function Screen.machineFaces(s)
             parts[#parts + 1] = { frame, beam(a0, u0, ma, mu, 0.1, 0.1), s0, s1, "cylinder" }
             parts[#parts + 1] = { frame, beam(ma, mu, a1, u1, 0.045, 0.045), s0 + 0.04, s1 - 0.04, "rod" }
         end
-        local ga, gu = bucket(M.link[1] + rotator, M.link[2]) -- waar de stang aan de bak (of het draaikantelstuk) zit
+        local ga, gu = bucket(link[1] + rotator, link[2]) -- waar de stang aan de bak (of het draaikantelstuk) zit
         if M.lift ~= nil then -- twee hefarmen met een knik omlaag, de hefcilinders eronder en de kantelstangen in het midden
             local pa, pu = M.lift[1], M.lift[2]
             local da, du, l = unit(ba - pa, bu - pu)
@@ -1594,7 +1597,9 @@ function Screen.machineFaces(s)
         if rotator > 0 then -- boven vast aan de steel, onder kantelt (en draait) het met de bak mee
             Screen.rotatorParts(parts, plane, own or plane, M.pin, M.link, rotator, Screen.settings.rotator)
         end
-        parts[#parts + 1] = own and { own, M.bucket, -ownHw, ownHw, "machineDark" } or { frame, poly, -hw, hw, "machineDark" }
+        if s.m ~= nil then
+            parts[#parts + 1] = own and { own, M.bucket, -ownHw, ownHw, "machineDark" } or { frame, poly, -hw, hw, "machineDark" }
+        end
     end
     local faces = {}
     for _, part in ipairs(parts) do
@@ -1702,12 +1707,25 @@ function Screen.paint(g, s)
     end
 end
 
+-- Het koppelpunt van de bak aan het eind van de arm ({ x, y, z } in de wereld), of nil.
+-- shortcut: het eerste koppelpunt voor een bak; staat een schuifblad eerder in de xml van de machine, dan wijst de arm daarheen.
+function Screen.couplerPoint(vehicle)
+    local spec = vehicle.spec_attacherJoints
+    for _, joint in ipairs(spec ~= nil and spec.attacherJoints or {}) do
+        if joint.jointType == AttacherJoints.JOINTTYPE_WHEELLOADER and entityExists(joint.jointTransform) then
+            return { getWorldTranslation(joint.jointTransform) }
+        end
+    end
+    return nil
+end
+
 -- Alles wat de aanzichten van de machine moeten weten, één keer per beeld:
 --   m            de meting (Earthworks.measure), of nil zonder herkende bak
 --   mx, mz       het midden van de machine in de wereld; ground = het terrein daar
 --   fx, fz       vooruit van het onderstel
 --   dx, dz       de richting van de giek (van de machine naar de snijkant); rx, rz = rechts daarvan
---   tip          zo ver ligt het midden van de snijkant van de machine, langs de giek gemeten
+--   hand         waar de arm naartoe wijst: het midden van de snijkant, zonder bak het koppelpunt, of nil (dan geen arm)
+--   tip          zo ver ligt hand van de machine, langs de giek gemeten
 --   terrain      function(x, z): de hoogte van het terrein
 --   designY      function(x, z): de hoogte van het doel (ontwerp + offset), of nil buiten het ontwerp
 --   offset, feet de offset in meter, en true als het spel op mijlen staat (dan toont het scherm voet)
@@ -1735,8 +1753,9 @@ function Screen.getState(vehicle)
         local y = (s.m ~= nil and s.m.design ~= nil) and Earthworks.heightAt(s.m.design, x, z) or nil
         return y ~= nil and y + s.offset or nil
     end
-    if s.m ~= nil then
-        local ex, ez = s.m.edge.center[1] - mx, s.m.edge.center[3] - mz
+    s.hand = s.m ~= nil and s.m.edge.center or Screen.couplerPoint(vehicle)
+    if s.hand ~= nil then
+        local ex, ez = s.hand[1] - mx, s.hand[3] - mz
         local len = math.sqrt(ex * ex + ez * ez)
         if len > 0.5 then -- hangt de bak recht boven het midden, dan blijft de richting die van het onderstel
             s.dx, s.dz = ex / len, ez / len
@@ -1982,7 +2001,7 @@ function Screen.drawProfile(g, s, v)
     local k = k0 / Screen.settings.zooms.profile
     local span, n = v.w / k, 24
     -- hier staat het midden van de machine op het terrein; zoomen gaat rond de bak, die blijft op zijn plek
-    local bucketUp = s.m ~= nil and s.m.edge.center[2] - s.ground or 0
+    local bucketUp = s.hand ~= nil and s.hand[2] - s.ground or 0
     local ox, oy = v.x + v.w * 0.3 - s.tip * (k - k0), v.y + v.h * 0.62 + bucketUp * (k - k0)
     local function Q(dist, y)
         return ox + dist * k, oy - (y - s.ground) * k
