@@ -138,7 +138,7 @@ Screen.SIZE_NAMES = { small = "KLEIN", medium = "MIDDEL", large = "GROOT" }
 Screen.STYLES = { "classic", "light", "dark" }
 Screen.STYLE_NAMES = { classic = "GEEL", light = "NIEUW LICHT", dark = "NIEUW DONKER" }
 Screen.COUPLERS = { "fixed", "tilt", "rotator" }
-Screen.COUPLER_NAMES = { fixed = "VASTE BAK", tilt = "KANTELSTUK", rotator = "DRAAIKANTELSTUK" }
+Screen.COUPLER_NAMES = { fixed = "VASTE BAK", tilt = "KANTELSTUK", rotator = "DKS" }
 Screen.COUPLER_HINTS = { fixed = "DE BAK STAAT VAST AAN DE STEEL", tilt = "DE BAK KANTELT MEE", rotator = "DE BAK DRAAIT EN KANTELT MEE" }
 Screen.COUPLER_HEIGHT = { fixed = 0, tilt = 0.4, rotator = 0.6 } -- de hoogte tussen steel en bak (m)
 Screen.SIZE_WIDTH = { small = 0.2, medium = 0.28, large = 0.38 }
@@ -194,7 +194,7 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "RECHTSONDER", "BOTTOM RIGHT", "UNTEN RECHTS" }, { "RECHTSBOVEN", "TOP RIGHT", "OBEN RECHTS" },
     { "LINKSBOVEN", "TOP LEFT", "OBEN LINKS" }, { "LINKSONDER", "BOTTOM LEFT", "UNTEN LINKS" },
     { "KLEIN", "SMALL", "KLEIN" }, { "MIDDEL", "MEDIUM", "MITTEL" }, { "GROOT", "LARGE", "GROSS" },
-    { "BAK IN 3D", "BUCKET IN 3D", "LÖFFEL IN 3D" }, { "DRAAIKANTELSTUK", "TILTROTATOR", "TILTROTATOR" },
+    { "BAK IN 3D", "BUCKET IN 3D", "LÖFFEL IN 3D" }, { "DKS", "TILTROTATOR", "TILTROTATOR" },
     { "DE BAK DRAAIT EN KANTELT MEE", "THE BUCKET ROTATES AND TILTS ALONG", "DER LÖFFEL DREHT UND KIPPT MIT" },
     { "STEEL", "STICK", "STIEL" }, { "VASTE BAK", "FIXED BUCKET", "FESTER LÖFFEL" }, { "KANTELSTUK", "TILT COUPLER", "SCHWENKADAPTER" },
     { "DE BAK KANTELT MEE", "THE BUCKET TILTS ALONG", "DER LÖFFEL KIPPT MIT" },

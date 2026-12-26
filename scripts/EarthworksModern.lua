@@ -963,11 +963,11 @@ function M.drawPopup(g, m, s, ui)
         ui.message(x + 8, y + 139)
     elseif m.popup == "autos" then
         local a = s.autos
-        ui.window(x, y, 192, 104)
+        ui.window(x, y, 206, 104)
         title("AUTO")
-        ui.stepper(x + 8, y + 19, 176, "autos", "mode", EarthworksAutos.MODES[a.mode])
+        ui.stepper(x + 8, y + 19, 190, "autos", "mode", EarthworksAutos.MODES[a.mode])
         g.text("BAKHOEK", x + 8, y + 59.5, 6, C.white, true, 0, 68)
-        ui.stepper(x + 80, y + 45, 104, "autos", "attack", a.attack ~= nil and string.format("%+d\194\176", a.attack) or "VASTHOUDEN")
+        ui.stepper(x + 80, y + 45, 118, "autos", "attack", a.attack ~= nil and string.format("%+d\194\176", a.attack) or "VASTHOUDEN")
         local hint = a.mode == 0 and "ZET EERST EEN WERKWIJZE AAN" or a.depth == "block" and "GEEN ONTWERP OF GEEN GESCHIKTE MACHINE"
             or a.tilt == "block" and "GEEN KANTELSTUK GEVONDEN" or "BEWEEG ALLEEN DE ARM"
         g.text(hint, x + 8, y + 82, 5, C.yellow, true, 0, 176)
