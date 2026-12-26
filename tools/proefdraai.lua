@@ -68,6 +68,7 @@ end
 -- nodes zijn tabellen met een plek; alles staat recht (geen draaiing)
 function entityExists(n) return type(n) == "table" end
 function setVisibility(n, v) n.visible = v end
+function getParent(n) return n.parent or 0 end
 local scanned -- de werkrand van de TerraFarm-bak (hieronder)
 function getWorldTranslation(n) local p = n.edge and scanned(n.edge) or n.pos return p[1], p[2], p[3] end
 function localToWorld(n, x, y, z) return n.pos[1] + x, n.pos[2] + y, n.pos[3] + z end
@@ -206,7 +207,7 @@ g_storeManager = { getItemByXMLFilename = function(_, file) return file == "buck
 local XML = { ["vehicle.earthworks#mainScreenNode"] = screenNode, ["vehicle.earthworks#offScreenNode"] = { pos = { 0, 0, 0 } } }
 local motor = false
 local vehicle = {
-    rootNode = { pos = { 0, 100, 0 } }, isClient = true, components = {}, i3dMappings = {},
+    rootNode = { pos = { 0, 100, 0 } }, isClient = true, isServer = true, components = {}, i3dMappings = {},
     xmlFile = { getValue = function(_, path, default) local v = XML[path] if v == nil then return default end return v end },
     getIsMotorStarted = function() return motor end, getIsEntered = function() return true end,
     spec_enterable = { activeCamera = { isInside = true } },
@@ -227,6 +228,8 @@ end
 local ok, err = xpcall(function()
     dofile(MOD .. "scripts/Earthworks.lua")
     dofile(MOD .. "scripts/EarthworksScreen.lua")
+    dofile(MOD .. "scripts/EarthworksModern.lua")
+    dofile(MOD .. "scripts/EarthworksAutos.lua")
     log("scripts geladen (de zelfcontrole van clip en elbow is doorlopen)")
     -- het scherm rekent 15 keer per seconde; de controles willen steeds een vers beeld (behalve 8j, met gameDraw)
     local gameDraw = Earthworks.onDraw
@@ -243,8 +246,9 @@ local ok, err = xpcall(function()
     assert(S.corner == "br" and S.size == "large", string.format("hoek / grootte van buitenaf verkeerd geladen: %s %s", S.corner, S.size))
     local function defaults()
         EarthworksScreen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
-            zooms = { plan = 1, profile = 1, section = 1, view3d = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en",
-            pin = "0000", brightness = 1, corner = "br", size = "medium", rotator = "fixed" }
+            zooms = { plan = 1, profile = 1, section = 1, view3d = 1, cutfill = 1 }, beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en",
+            pin = "0000", brightness = 1, corner = "br", size = "medium", rotator = "fixed",
+            style = "classic", off = {}, offsets = {}, ribbon = { "cutLeft", "cutCenter", "cutRight", "elevation", "offline", "slope", "roll", "bucket" } }
     end
     defaults()
     -- elke tekst met woorden die buiten het Nederlands onvertaald op het scherm komt (aan het eind nagekeken)
@@ -690,7 +694,7 @@ local ok, err = xpcall(function()
             Scr.settings.layout, Scr.settings.slots = layout, { key, key, key }
             draws = {}
             Earthworks.onDraw(vehicle)
-            assert(#draws > 150, string.format("indeling %d met %s: %d overlays", layout, key, #draws))
+            assert(#draws > (key == "cutfill" and 100 or 150), string.format("indeling %d met %s: %d overlays", layout, key, #draws))
         end
     end
     Scr.settings.layout, Scr.settings.slots = 1, { "view3d", "section", "profile" }
@@ -1148,6 +1152,462 @@ local ok, err = xpcall(function()
     defaults()
     log("menu: openen, klikken, muiswiel, sluiten en bewaren werken")
 
+    -- 8l. de nieuwe stijl: kiezen in het menu, alle aanzichten in alle indelingen, licht en donker, en de extra functies
+    Earthworks.points, Earthworks.shift = {}, 0
+    tf.scan = scan
+    local Mod = EarthworksModern
+    Earthworks.actionEventMenu(vehicle)
+    listen("draw")
+    clock = clock + 1
+    click("open", "screen")
+    listen("draw")
+    click("set", "style", 1)
+    assert(Scr.settings.style == "light" and Scr.modern() == Mod, "de nieuwe stijl gaat niet aan: " .. Scr.settings.style)
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_scherm.txt")
+    for _, style in ipairs({ "light", "dark" }) do
+        Scr.settings.style = style
+        for layout = 1, 3 do
+            for _, key in ipairs(Scr.VIEW_ORDER) do
+                Scr.settings.layout, Scr.settings.slots = layout, { key, key, key }
+                draws = {}
+                Earthworks.onDraw(vehicle)
+                assert(#draws > 150, string.format("nieuwe stijl, indeling %d met %s: %d overlays", layout, key, #draws))
+            end
+        end
+    end
+    Scr.settings.style, Scr.settings.layout, Scr.settings.slots = "light", 3, { "section", "profile", "view3d" }
+    -- een veelhoek met een knik naar binnen in driehoeken: samen precies het oppervlak, en geen driehoek over de knik
+    local bent = { { x = 10, z = 10 }, { x = 90, z = 10 }, { x = 90, z = 90 }, { x = 50, z = 50 }, { x = 10, z = 90 } }
+    for _, poly in ipairs({ bent, { bent[5], bent[4], bent[3], bent[2], bent[1] } }) do -- links- en rechtsom
+        local sum = 0
+        for _, t in ipairs(Mod.triangulate(poly)) do
+            local a, b, c = poly[t[1]], poly[t[2]], poly[t[3]]
+            sum = sum + math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / 2
+        end
+        assert(#Mod.triangulate(poly) == 3 and math.abs(sum - 4800) < 1e-6, "veelhoek in driehoeken: " .. sum)
+    end
+    -- vlakken van de ontwerpen: een put heeft taluds (als er een bodem is), een vlak ontwerp is een vlak
+    local faces = Mod.faces({ outline = { { x = 0, z = 0 }, { x = 10, z = 0 }, { x = 10, z = 10 }, { x = 0, z = 10 } }, heightAt = function(x) return x * 0.1 end,
+        bottom = { { x = 2, z = 2 }, { x = 8, z = 2 }, { x = 8, z = 8 }, { x = 2, z = 8 } } })
+    assert(#faces == 5 and faces[1].n[2] > 0, "de put heeft geen vier taluds en een bodem: " .. #faces)
+    faces = Mod.faces({ outline = { { x = 0, z = 0 }, { x = 10, z = 0 }, { x = 20, z = 5 }, { x = 20, z = 9 }, { x = 10, z = 4 }, { x = 0, z = 4 } }, strip = true, heightAt = function(x) return x * 0.1 end })
+    assert(#faces == 2 and math.abs(faces[2].n[1] / faces[2].n[2] + 0.1) < 1e-6, "een pad: per stuk een vlak met zijn helling")
+    -- een vak op het hele beeld en terug
+    Scr.menu.popup = nil
+    listen("draw")
+    click("full", 3)
+    assert(#Scr.panels() == 1 and Scr.panels()[1].slot == 3 and Scr.panels()[1].w == Mod.VIEWS.w, "vergroten werkt niet")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_3d.txt")
+    Scr.settings.yaw = 50
+    click("reset3d", nil)
+    assert(Scr.settings.yaw == Mod.CAMERA.yaw, "de camera gaat niet terug")
+    click("full", 3)
+    assert(#Scr.panels() == 3, "verkleinen werkt niet")
+    -- overlays
+    listen("draw")
+    click("open", "overlays")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_overlays.txt")
+    click("off", "machine")
+    assert(Scr.isOff("machine"), "een overlay gaat niet uit")
+    local all = #draws
+    draws = {}
+    listen("draw")
+    assert(#draws < all, "de machine blijft staan")
+    click("off", "machine")
+    assert(not Scr.isOff("machine"), "een overlay gaat niet terug aan")
+    click("off", "terrain")
+    -- de tegels: bladeren en een andere waarde kiezen
+    Scr.menu.popup = nil
+    listen("draw")
+    click("page", 1)
+    listen("draw")
+    click("tile", 6)
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_tegel.txt")
+    click("item", "north")
+    assert(Scr.settings.ribbon[6] == "north" and Scr.menu.popup == nil, "een tegel kiezen werkt niet")
+    listen("draw")
+    click("page", 0)
+    for _, item in ipairs(Mod.ITEMS) do
+        local value = item[5](Scr.getState(vehicle))
+        assert(value ~= nil or item[1] == "offline", "geen waarde voor tegel " .. item[1])
+    end
+    -- bewaarde offsets
+    listen("draw")
+    click("open", "offset")
+    vehicle.spec_earthworks.offset = 0.3
+    listen("draw")
+    click("do", "saveOffset")
+    vehicle.spec_earthworks.offset = -0.2
+    listen("draw")
+    click("do", "saveOffset")
+    click("do", "saveOffset")
+    assert(#Scr.settings.offsets == 2, "dezelfde offset wordt twee keer bewaard")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_offset.txt")
+    click("memo", 0.3)
+    assert(vehicle.spec_earthworks.offset == 0.3, "een bewaarde offset kiezen werkt niet")
+    vehicle.spec_earthworks.offset = 0
+    -- de lijn A-B met een horizontale offset
+    Earthworks.points = { a = { 0, 99.2, 4 }, b = { 0, 99.7, 14 } }
+    local before = Earthworks.lineOffset(-0.5, 9)
+    Scr.menu.popup = nil
+    listen("draw")
+    for _ = 1, 3 do click("shift", nil, 1) end -- de pijlen in de balk
+    assert(math.abs(Earthworks.shift - 0.3) < 1e-9 and math.abs(before - Earthworks.lineOffset(-0.5, 9) - 0.3) < 1e-9, "horizontale offset: " .. Earthworks.shift)
+    click("open", "line")
+    listen("draw")
+    click("set", "line", 1)
+    assert(Scr.settings.line, "langs de lijn gaat niet aan")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_lijn.txt")
+    -- diepte en helling: richting en hoogte met de bak, 2 % omhoog vooruit
+    click("open", "work")
+    listen("draw")
+    click("bench", "on", 1)
+    assert(Earthworks.bench.on and Earthworks.measure(vehicle).design == nil, "zonder richting en hoogte is er al een vlak")
+    listen("draw")
+    click("do", "benchHeading")
+    click("do", "benchHeight")
+    listen("draw")
+    for _ = 1, 4 do click("bench", "main", 1) end
+    click("bench", "cross", -1)
+    local s = Scr.getState(vehicle)
+    local c = s.m.edge.center
+    local plane = s.m.design
+    assert(math.abs(s.m.cut.center) < 1e-9 and math.abs(plane.heightAt(c[1] + s.dx * 10, c[3] + s.dz * 10) - c[2] - 0.2) < 1e-9
+        and math.abs(plane.heightAt(c[1] + s.rx * 10, c[3] + s.rz * 10) - c[2] + 0.05) < 1e-9, "het vlak van diepte en helling klopt niet")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_werk.txt")
+    Scr.menu.popup = nil
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_diepte.txt")
+    click("open", "work")
+    listen("draw")
+    click("bench", "on", 1)
+    assert(not Earthworks.bench.on and Earthworks.measure(vehicle).design.id == "TF:1", "diepte en helling gaat niet uit")
+    -- AUTO: het venster achter de tabjes onderin
+    Scr.menu.popup = nil
+    listen("draw")
+    click("open", "autos")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_menu_auto.txt")
+    local autos = vehicle.spec_earthworks.autos
+    for _ = 1, 3 do click("autos", "mode", 1) end
+    click("autos", "attack", 1)
+    assert(autos.mode == 3 and autos.attack == -10, "AUTO kiezen werkt niet")
+    click("autos", "attack", -1)
+    assert(autos.attack == nil, "de bakhoek gaat niet terug naar vasthouden")
+    vehicle.spec_cylindered = {}
+    Earthworks.onUpdate(vehicle, 16)
+    vehicle.spec_cylindered = nil
+    assert(autos.depth == "block" and autos.tilt == "block", "een machine zonder draaipunten kan geen AUTO")
+    listen("draw")
+    -- het dashboard, en de vensters die beide stijlen hebben
+    for _, name in ipairs({ "dash", "sound", "lang", "map", "point", "points", "layout", "tol", "name" }) do
+        listen("draw")
+        Scr.menu.popup = nil
+        listen("draw")
+        click("open", name)
+        draws = {}
+        listen("draw")
+        for i = Scr.menu.popupFrom, #Scr.menu.hits do
+            local h = Scr.menu.hits[i]
+            assert(h.x >= 0 and h.y >= 0 and h.x + h.w <= 571 and h.y + h.h <= 365, "venster " .. name .. " valt buiten het scherm")
+        end
+        save("draws_nieuw_menu_" .. name .. ".txt")
+    end
+    -- de kaart nakijken: een klik in het bovenaanzicht toont de waarde op die plek
+    Scr.menu.popup = nil
+    Scr.settings.layout, Scr.settings.slots = 1, { "plan", "section", "profile" }
+    for ix = -8, 7 do for iz = 6, 21 do Earthworks.setCell(ix, iz, 99.2 + 0.02 * (ix + 0.5) * 0.5 + (iz < 12 and 0 or 0.6)) end end
+    listen("draw")
+    listen("draw")
+    x, y = at("orbit", 1)
+    y = y + 0.13 -- midden op het ontwerp
+    listen("mouseEvent", x, y, true, false, Input.MOUSE_BUTTON_LEFT)
+    assert(Scr.menu.inspect ~= nil, "de klik op de kaart komt niet aan")
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_plan.txt")
+    Earthworks.clearMap()
+    -- piepjes per toestand
+    Scr.settings.off.above = true
+    Scr.settings.beep = true
+    assert(Scr.beepInterval({ m = {}, guide = 0.3 }) == nil and Scr.beepInterval({ m = {}, guide = -0.3 }) ~= nil, "een soort piepje uitzetten")
+    -- bewaren en laden
+    menuEvents.menu()
+    assert(Scr.menu == nil, "het menu sluit niet")
+    defaults()
+    Scr.loadSettings()
+    local L = Scr.settings
+    assert(L.style == "light" and L.off.above and L.off.terrain and not L.off.machine and #L.offsets == 2 and L.offsets[2] == -0.2
+        and L.ribbon[6] == "north" and #L.ribbon == 8, "de keuzes van de nieuwe stijl komen niet terug")
+    -- de beelden zonder menu: drie vakken licht en donker, twee vakken, te diep, inloggen, van buiten
+    defaults()
+    Scr.settings.style, Scr.settings.slots, Scr.settings.line = "light", { "view3d", "section", "profile" }, true
+    Scr.settings.yaw, Scr.settings.tilt = Mod.CAMERA.yaw, Mod.CAMERA.tilt
+    spec.screen.debug = nil
+    local function picture(name)
+        draws = {}
+        Earthworks.onDraw(vehicle)
+        save(name)
+        return #draws
+    end
+    log("nieuwe stijl: %d overlays met 3D, dwarsprofiel en zijaanzicht", picture("draws_nieuw.txt"))
+    Scr.settings.style = "dark"
+    picture("draws_nieuw_donker.txt")
+    vehicle.spec_earthworks.autos = { mode = 3, depth = "on", tilt = "ready" }
+    picture("draws_nieuw_auto.txt")
+    vehicle.spec_earthworks.autos = { mode = 0, depth = "off", tilt = "off" }
+    Scr.settings.layout, Scr.settings.slots = 2, { "plan", "cutfill", "view3d" }
+    vehicle.spec_earthworks.offset = -0.4
+    picture("draws_nieuw_2vakken.txt")
+    vehicle.spec_earthworks.offset = 0
+    Scr.settings.style, Scr.settings.layout = "light", 1
+    Scr.settings.slots[1] = "view3d"
+    picture("draws_nieuw_3d_schuin.txt")
+    Scr.settings.yaw, Scr.settings.tilt = 140, 25
+    Scr.settings.slots = { "view3d", "section", "profile" }
+    Earthworks.pinned = "TF:2"
+    picture("draws_nieuw_3d_put.txt")
+    Earthworks.pinned = nil
+    Scr.settings.slots = { "section", "section", "profile" }
+    picture("draws_nieuw_dwars.txt")
+    Scr.settings.slots = { "profile", "section", "profile" }
+    picture("draws_nieuw_zij.txt")
+    vehicle.spec_earthworks.loggedIn = false
+    picture("draws_nieuw_inlog.txt")
+    vehicle.spec_earthworks.loggedIn = true
+    Earthworks.points, Earthworks.shift, Earthworks.bench = {}, 0, { on = false, main = 0, cross = 0 }
+    defaults()
+    Earthworks.onDraw(vehicle)
+    assert(Scr.C.sky[1] == Scr.hex("8f7140")[1] and Scr.C.soil == nil, "het gele scherm houdt kleuren van de nieuwe stijl over")
+    log("nieuwe stijl: menu, aanzichten, overlays, tegels, offsets, diepte en helling, dashboard en bewaren werken")
+
+    -- 8m. AUTO: een kraan met echte draaipunten (bovenwagen, giek, arm, bak, kantelen, draaien). De bak hangt met natuurkunde
+    -- aan de arm en loopt een beeld achter. Alleen de arm beweegt met de hand; de snijkant moet op het ontwerp blijven.
+    do
+        local Autos, clockBefore = EarthworksAutos, g_time
+        local function kin(parent, t, r) return { kin = true, parent = parent, t = t, r = r or { 0, 0, 0 } } end
+        local function turn(r, x, y, z) -- eerst om z, dan om y, dan om x
+            local c, si = math.cos(r[3]), math.sin(r[3])
+            x, y = x * c - y * si, x * si + y * c
+            c, si = math.cos(r[2]), math.sin(r[2])
+            x, z = x * c + z * si, z * c - x * si
+            c, si = math.cos(r[1]), math.sin(r[1])
+            return x, y * c - z * si, y * si + z * c
+        end
+        local function direction(n, x, y, z)
+            if n.snap then local a = n.snap return a[1][1] * x + a[2][1] * y + a[3][1] * z, a[1][2] * x + a[2][2] * y + a[3][2] * z, a[1][3] * x + a[2][3] * y + a[3][3] * z end
+            x, y, z = turn(n.r, x, y, z)
+            if n.parent then return direction(n.parent, x, y, z) end
+            return x, y, z
+        end
+        local function point(n, x, y, z)
+            if n.snap then local dx, dy, dz = direction(n, x, y, z) return n.snap.o[1] + dx, n.snap.o[2] + dy, n.snap.o[3] + dz end
+            x, y, z = turn(n.r, x, y, z)
+            x, y, z = x + n.t[1], y + n.t[2], z + n.t[3]
+            if n.parent then return point(n.parent, x, y, z) end
+            return x, y, z
+        end
+        local old = { getWorldTranslation, localToWorld, worldToLocal, localDirectionToWorld }
+        getWorldTranslation = function(n) if n.kin then return point(n, 0, 0, 0) end return old[1](n) end
+        localToWorld = function(n, ...) if n.kin then return point(n, ...) end return old[2](n, ...) end
+        worldToLocal = function(n, x, y, z)
+            if not n.kin then return old[3](n, x, y, z) end
+            local ox, oy, oz = point(n, 0, 0, 0)
+            local out = {}
+            for i = 1, 3 do
+                local ax, ay, az = direction(n, i == 1 and 1 or 0, i == 2 and 1 or 0, i == 3 and 1 or 0)
+                out[i] = (x - ox) * ax + (y - oy) * ay + (z - oz) * az
+            end
+            return out[1], out[2], out[3]
+        end
+        localDirectionToWorld = function(n, ...) if n.kin then return direction(n, ...) end return old[4](n, ...) end
+        function getRotation(n) return n.r[1], n.r[2], n.r[3] end
+        function setRotation(n, x, y, z) n.r = { x, y, z } end
+        local commits = 0
+        Cylindered = { setAbsoluteToolRotation = function(_, tool, want) -- zoals het spel: binnen de eindstanden, en minder dan 0,0001 telt niet
+            want = math.max(tool.rotMin or -99, math.min(tool.rotMax or 99, want))
+            if math.abs(want - tool.node.r[tool.rotationAxis]) > 0.0001 then tool.node.r[tool.rotationAxis], commits = want, commits + 1 end
+        end }
+        local function crane(tilting)
+            local v = { isServer = true, isClient = true, rootNode = kin(nil, { 0, 100, 0 }, { 0, 0.4, 0 }) }
+            local rad = math.rad
+            local function tool(node, axis, lo, hi) return { node = node, rotationAxis = axis, rotMin = lo, rotMax = hi, rotSpeed = 1, move = 0 } end
+            local swing = tool(kin(v.rootNode, { 0, 1.5, 0 }), 2)
+            local boom = tool(kin(swing.node, { 0, 0.5, 0.5 }, { rad(-34.4), 0, 0 }), 1, rad(-70), rad(30))
+            local stick = tool(kin(boom.node, { 0, 0, 5.7 }, { 0, math.pi / 2, rad(95) }), 3, rad(20), rad(160))
+            local curl = tool(kin(stick.node, { -2.9, 0, 0 }, { 0, 0, rad(-61) }), 3, rad(-150), rad(60))
+            local joint = kin(curl.node, { 0, 0, 0 })
+            local function machineOf(tools, extra)
+                extra.getMovingToolByNode = function(_, node) for _, t in ipairs(tools) do if t.node == node then return t end end end
+                extra.getIsMovingToolActive = function() return true end
+                extra.spec_cylindered = { cylinderedInputDirtyFlag = 4 }
+                return extra
+            end
+            machineOf({ swing, boom, stick, curl }, v)
+            local rotor = { isRotor = true, input = kin(nil, { 0, 0, 0 }) }
+            local tilt, spin, under = nil, nil, joint
+            if tilting then
+                tilt = tool(kin(rotor.input, { 0, -0.3, 0 }, { rad(4), 0, 0 }), 1, rad(-45), rad(45))
+                spin = tool(kin(tilt.node, { 0, -0.3, 0 }), 2)
+                under = kin(spin.node, { 0, 0, 0 })
+                machineOf({ tilt, spin }, rotor)
+            end
+            local digger = machineOf({}, { input = kin(nil, { 0, 0, 0 }) })
+            local rim = kin(digger.input, { 0.9, tilting and -1 or -1.6, 0 }, { 0, math.pi / 2, 0 })
+            digger.spec_machine = { enabled = true, workArea = { rootNode = rim, areaNodes = { kin(rim, { 0.75, 0, 0 }), kin(rim, { -0.75, 0, 0 }) }, width = 1.5 } }
+            local function attach(parent, child, at)
+                parent.spec_attacherJoints = { attacherJoints = { {}, { jointTransform = at } } }
+                parent.getImplementByObject = function(_, object) return object == child and { jointDescIndex = 2, inputJointDescIndex = 1 } or nil end
+                child.spec_attachable, child.getAttacherVehicle = { inputAttacherJoints = { { node = child.input } } }, function() return parent end
+                child.settle = function()
+                    child.input.snap = { o = { point(at, 0, 0, 0) }, { direction(at, 1, 0, 0) }, { direction(at, 0, 1, 0) }, { direction(at, 0, 0, 1) } }
+                end
+                child.settle()
+            end
+            if tilting then attach(v, rotor, joint) attach(rotor, digger, under) else attach(v, digger, joint) end
+            v.getChildVehicles = function() return { v, digger } end
+            v.getIsEntered = function() return true end
+            v.raiseDirtyFlags = function(_, flag) v.dirty = flag end
+            v.spec_earthworks = { on = true, loggedIn = true, offset = 0 }
+            Autos.reset(v.spec_earthworks)
+            v.tools = { swing = swing, boom = boom, stick = stick, curl = curl, tilt = tilt, spin = spin }
+            -- één beeld: eerst de natuurkunde, dan de hendels en de hydrauliek van het spel, dan de mod. speeds in graden per seconde
+            v.step = function(speeds, frames)
+                for _ = 1, frames or 1 do
+                    if tilting then rotor.settle() end
+                    digger.settle()
+                    for name, t in pairs(v.tools) do
+                        t.move = speeds[name] and 1 or 0
+                        t.node.r[t.rotationAxis] = t.node.r[t.rotationAxis] + rad(speeds[name] or 0) / 60
+                    end
+                    g_time = g_time + 1000 / 60
+                    Earthworks.onUpdate(v, 1000 / 60)
+                end
+            end
+            -- de snijkant als de natuurkunde bij is: links, midden, rechts boven het ontwerp, en de hoek van de tanden met het vlak
+            v.look = function()
+                if tilting then rotor.settle() end
+                digger.settle()
+                local m = Earthworks.measure(v)
+                local e, f = m.edge, m.edge.forward
+                local rise = m.design.heightAt(e.center[1] + f[1], e.center[3] + f[3]) - m.design.heightAt(e.center[1], e.center[3])
+                return m.cut, math.deg(math.asin(-(f[2] - rise) / math.sqrt(1 + rise * rise))), e.center
+            end
+            return v
+        end
+        local getDesigns, level = Earthworks.getDesigns, 0
+        local design = { id = "helling", name = "Helling", outline = {}, heightAt = function(x, z) return level + 0.05 * x + 0.08 * z end }
+        Earthworks.getDesigns = function() return { design } end
+        Scr.settings.style = "light"
+        local function above(v, height) -- het ontwerp zo ver onder de snijkant leggen
+            level = 0
+            level = v.look().center - height
+        end
+        local function worst(cut) return math.max(math.abs(cut.left), math.abs(cut.center), math.abs(cut.right)) end
+
+        -- diepte en kantelen: arm naar binnen, giek, bak en kantelstuk volgen
+        local v = crane(true)
+        local spec = v.spec_earthworks
+        above(v, 0.25)
+        v.step({ stick = 20 }, 3)
+        assert(commits == 0 and spec.autos.depth == "off", "AUTO stuurt terwijl hij uit staat")
+        spec.autos.mode = 3
+        v.step({}, 3)
+        assert(commits == 0 and spec.autos.depth == "ready" and spec.autos.tilt == "ready", "AUTO wacht niet op de arm: " .. spec.autos.depth .. spec.autos.tilt)
+        local _, held, from = v.look()
+        v.step({ stick = 20 }, 90)
+        assert(spec.autos.depth == "on" and spec.autos.tilt == "on", "AUTO pakt niet aan: " .. spec.autos.depth .. " " .. spec.autos.tilt)
+        local worstCut, worstAngle = 0, 0
+        for _ = 1, 90 do
+            v.step({ stick = 20 })
+            local cut, angle = v.look()
+            worstCut, worstAngle = math.max(worstCut, worst(cut)), math.max(worstAngle, math.abs(angle - held))
+        end
+        local _, _, to = v.look()
+        local path = math.sqrt((to[1] - from[1]) ^ 2 + (to[3] - from[3]) ^ 2)
+        log("AUTO: %.1f m langs een helling getrokken, hooguit %.1f mm van het ontwerp, bakhoek hooguit %.2f graden anders", path, worstCut * 1000, worstAngle)
+        assert(path > 1.5 and worstCut < 0.003 and worstAngle < 0.5, "AUTO houdt het ontwerp niet")
+        -- loslaten: niets beweegt; zelf de giek bewegen gaat voor
+        v.step({}, 2)
+        commits = 0
+        v.step({}, 30)
+        assert(commits == 0 and spec.autos.depth == "ready", "AUTO beweegt zonder arm")
+        local before = v.tools.boom.node.r[1]
+        v.step({ boom = -10, stick = 10 }, 30)
+        assert(math.abs(v.tools.boom.node.r[1] - before + math.rad(5)) < 1e-6 and spec.autos.depth == "ready", "de giek zelf bewegen gaat niet voor")
+        -- buiten bereik: boven 0,4 m geen diepte, tot 1 m wel kantelen
+        above(v, 0.8)
+        v.step({ stick = -10 }, 5)
+        assert(spec.autos.depth == "ready" and spec.autos.tilt == "on", "bereik van diepte en kantelen")
+        above(v, 2)
+        v.step({ stick = -10 }, 5)
+        assert(spec.autos.tilt == "ready", "kantelen te ver van het ontwerp")
+        -- een gekozen bakhoek
+        above(v, 0.05)
+        spec.autos.attack = 15
+        v.step({ stick = -8 }, 120)
+        local cut, angle = v.look()
+        assert(math.abs(angle - 15) < 0.5 and worst(cut) < 0.003, string.format("bakhoek %.2f, %.4f m van het ontwerp", angle, worst(cut)))
+        -- zonder kantelstuk: diepte werkt (de laagste hoek op het ontwerp), kantelen kan niet
+        local fixed = crane(false)
+        above(fixed, 0.1)
+        fixed.spec_earthworks.autos.mode = 3
+        fixed.step({ stick = 15 }, 90)
+        cut = fixed.look()
+        assert(fixed.spec_earthworks.autos.tilt == "block" and math.abs(math.min(cut.left, cut.right)) < 0.003, "vaste bak: " .. fixed.spec_earthworks.autos.tilt)
+        -- een machine zonder losse arm (wiellader), en zonder ontwerp: niet klaar
+        local loader = crane(false)
+        local find = loader.getMovingToolByNode
+        loader.getMovingToolByNode = function(self, node) return node ~= loader.tools.stick.node and find(self, node) or nil end
+        loader.spec_earthworks.autos.mode = 1
+        loader.step({}, 2)
+        assert(loader.spec_earthworks.autos.depth == "block", "AUTO op een machine zonder arm")
+        -- multiplayer: het vlak gaat van de speler naar de server, en die stuurt bij zonder dat er iemand op die pc in zit
+        local stream = {}
+        local function put(_, value) stream[#stream + 1] = value return value end
+        local function get() return table.remove(stream, 1) end
+        streamWriteBool, streamWriteFloat32, streamReadBool, streamReadFloat32 = put, put, get, get
+        local client, host = crane(true), crane(true)
+        above(client, 0.1)
+        client.isServer, host.isClient = false, false
+        client.spec_earthworks.autos.mode, client.spec_earthworks.autos.attack = 3, 10
+        commits = 0
+        client.step({ stick = 20 }, 2)
+        assert(commits == 0 and client.spec_earthworks.autos.depth == "on", "een medespeler beweegt de giek zelf")
+        assert(client.dirty == 4, "er wordt niets verstuurd")
+        Earthworks.onWriteUpdateStream(client, 1, { getIsServer = function() return true end })
+        Earthworks.onReadUpdateStream(host, 1, 0, { getIsServer = function() return false end })
+        local sent, got = client.spec_earthworks.autosTarget, host.spec_earthworks.autosTarget
+        assert(#stream == 0 and got ~= nil and got.left == sent.left and got.gz == sent.gz and got.attack == 10 and got.tilt, "het vlak komt niet goed aan")
+        host.step({ stick = 20 }, 20)
+        assert(commits > 0, "de server stuurt niet bij")
+        host.step({ stick = 20 }, 20)
+        commits = 0
+        host.step({ stick = 20 }, 5)
+        assert(commits == 0, "de server stuurt door zonder nieuw vlak")
+        -- terug
+        Earthworks.getDesigns, g_time = getDesigns, clockBefore
+        defaults()
+        getWorldTranslation, localToWorld, worldToLocal, localDirectionToWorld = old[1], old[2], old[3], old[4]
+        log("AUTO: overnemen, voorrang, bereik, bakhoek, zonder kantelstuk en multiplayer werken")
+    end
+
     -- 9. zonder TerraFarm: geen tekst, geen fout
     _G["FS25_0_TerraFarm"] = nil
     for _, l in ipairs(listeners) do l:deleteMap() end
@@ -1181,7 +1641,8 @@ local ok, err = xpcall(function()
     table.sort(names)
     log("onvertaald (namen): %s", table.concat(names, " | "))
     local allowed = { ["Trimble Earthworks"] = true, ENGLISH = true, NEDERLANDS = true, DEUTSCH = true, OK = true, -- en de namen hier
-        AFWERKBAK = true, BUCKET02 = true, LAADBAK = true, Bouwput = true, ["WBB Alignment"] = true, ["Ebene hier"] = true, ["Gefälle A-B"] = true }
+        AFWERKBAK = true, Afwerkbak = true, BUCKET02 = true, Bucket02 = true, LAADBAK = true, Bouwput = true, ["WBB Alignment"] = true, ["Ebene hier"] = true, ["Gefälle A-B"] = true,
+        TERRAFARM = true, EARTHASSIST = true, DASHBOARD = true, STATUS = true, Trimble = true, Earthworks = true }
     for _, str in ipairs(names) do
         assert(allowed[str], "niet vertaald: " .. str)
     end

@@ -105,6 +105,40 @@ Wat je kunt aanklikken licht op onder de muis. Een klik naast een open venster s
 
 Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
 
+## De nieuwe stijl
+
+Naast het gele scherm is er de stijl van de nieuwste Trimble Earthworks. Kiezen: <kbd>Ctrl</kbd> + <kbd>T</kbd>, het schermpje bovenin, **Stijl**: geel (standaard), nieuw licht of nieuw donker. De keuze geldt voor alle kranen en wordt bewaard. Het menu werkt hetzelfde; dit is er anders of extra:
+
+- **Lichtbalken** links (hoogte), boven (naast de lijn A-B) en rechts, met de naam van het ontwerp, de horizontale offset (naast de lijn) en de verticale offset in de balk bovenaan.
+- **3D** staat schuin van achteren, met gevulde vlakken en taluds van de ontwerpen, de lijn A-B met pijlen, de punten als spelden, de machinegrens en het focuspunt. Het ronde knopje linksboven zet de camera terug.
+- **Afgraven / ophogen**: een extra aanzicht, ook in het gele scherm.
+- **Vergroten**: het knopje rechtsboven in een vak zet dat vak op het hele beeld; nog een keer en het gaat terug.
+- **Tegels onderaan**: twee bladzijden van vier. Klik op een tegel om te kiezen wat erin staat (afgraven links, midden en rechts, hoogte, noord, oost, helling, kanteling, bereik en meer).
+- **Overlays** (het stapeltje rechtsboven): elk onderdeel van het beeld aan of uit.
+- **Verticale offset**: klik op de waarde om er hooguit vijf te bewaren en terug te kiezen.
+- **Diepte en helling** (rechtsonder): werken zonder ontwerp. Leg met de bak de richting en de hoogte vast en kies de helling vooruit en opzij in procent. Alleen voor het scherm en AUTO, en alleen tot je het spel afsluit.
+- **Kaart nakijken**: klik in het bovenaanzicht om de gemeten waarde op die plek te zien.
+- **Dashboard**: klik op Trimble Earthworks linksboven.
+
+### AUTO
+
+Naar *Autos* van Trimble: jij beweegt alleen de arm, AUTO doet de rest. Klik in het menu op een van de tabjes **HANDMATIG** onderin en kies:
+
+| Werkwijze | Wat AUTO stuurt |
+|---|---|
+| Diepte | De giek en de bak: de snijkant blijft op het ontwerp en de bak houdt zijn hoek |
+| Kantelen | Het kantelstuk: de snijkant ligt in de dwarshelling van het ontwerp |
+| Diepte en kantelen | Allebei |
+
+- **Bakhoek**: *Vasthouden* houdt de hoek die de bak had toen AUTO het overnam. Of kies een vaste hoek met het ontwerp van -10 tot 45 graden (+ = de achterkant van de bak omhoog).
+- AUTO neemt het over zodra je de arm beweegt en de snijkant dicht genoeg bij het ontwerp is: 40 cm voor de diepte, 1 m voor het kantelen (ook bij het bewegen van de giek). Laat je de arm los, dan stopt alles.
+- **Zelf sturen gaat altijd voor**: beweeg je de giek, de bak of het kantelstuk, dan laat AUTO los. Draaien van de bak doe je altijd zelf.
+- De tabjes onderin tonen de stand, links kantelen en rechts diepte: grijs `HANDMATIG`, blauw `AUTO KLAAR` (wacht op de arm of is te ver weg), groen `AUTO` (stuurt nu) en oranje `NIET KLAAR` (geen ontwerp onder de bak, geen kantelstuk, of een machine zonder losse arm, zoals een wiellader).
+- AUTO volgt het ontwerp met de offset, of het vlak van diepte en helling. Bij een vaste bak op een dwarshelling raakt de laagste hoek het ontwerp.
+- Na het uitzetten van de motor staat AUTO uit. In multiplayer stuurt de server de giek; dan moet de server deze versie van de mod ook hebben.
+
+Niet nagemaakt: de camera (AR), het wegen van de lading, verboden zones en de licenties van het echte systeem.
+
 ## Toetsen
 
 | Functie | Toets |
@@ -113,7 +147,7 @@ Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
 | Offset -5 cm | <kbd>Ctrl</kbd> + <kbd>Page Down</kbd> |
 | Menu (scherm instellen) | <kbd>Ctrl</kbd> + <kbd>T</kbd> |
 
-Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor wat het scherm toont (TerraFarm graaft nog steeds naar het gebied zelf) en staat na het laden weer op 0.
+Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor het scherm en AUTO (TerraFarm graaft nog steeds naar het gebied zelf) en staat na het laden weer op 0.
 
 ## Mappen
 
@@ -122,9 +156,12 @@ Aanpassen kan bij Instellingen, Besturing. De offset geldt alleen voor wat het s
 | `scripts/Earthworks.lua` | De specialization: de xml, de toetsen en het meten via TerraFarm |
 | `scripts/EarthworksFontData.lua`, `textures/font_*.png` | De letters (Archivo, SIL OFL, zie `textures/font_LICENTIE.txt`), overgenomen uit EarthAssist |
 | `scripts/EarthworksScreen.lua` | Het schermvlak, het tekenvlak (van LoadAssist), het werkscherm, de instellingen en het menu |
+| `scripts/EarthworksModern.lua` | De nieuwe stijl: kleuren, balken, tegels, vensters en wat de aanzichten daar extra tonen |
+| `scripts/EarthworksAutos.lua` | AUTO: zoekt de draaipunten van de machine en stuurt giek, bak en kantelstuk bij |
+| `textures/icons.png`, `textures/triangle.png` | De symbolen van de nieuwe stijl, en een driehoek voor gevulde vlakken |
 | `textures/shapes.png` | Vier witte vormen (schijf, driehoek, afgerond vierkant, bak) die het scherm inkleurt |
 | `sounds/*.ogg` | De piepjes: `hoog`, `goed`, `laag` en `diep` |
-| `tools/maak-afbeeldingen.ps1` | Maakt `shapes.png` en `icon.png` opnieuw |
+| `tools/maak-afbeeldingen.ps1` | Maakt `shapes.png`, `icons.png`, `triangle.png` en `icon.png` opnieuw |
 | `tools/maak-geluiden.ps1` | Berekent de piepjes en zet ze met ffmpeg (libvorbis) om naar `sounds/*.ogg`; toonhoogte en lengte staan onderaan het script |
 | `tools/proefdraai.ps1` | Voert de scripts buiten het spel uit met een nagebootst spel, controleert de uitkomsten en tekent `docs/scherm-voorbeeld.png`. Gebruikt de Lua van OBS Studio. |
 

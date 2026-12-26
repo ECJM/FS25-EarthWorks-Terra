@@ -39,6 +39,8 @@
     <extraSourceFiles>
         <sourceFile filename="scripts/EarthworksFontData.lua" />
         <sourceFile filename="scripts/EarthworksScreen.lua" />
+        <sourceFile filename="scripts/EarthworksModern.lua" />
+        <sourceFile filename="scripts/EarthworksAutos.lua" />
     </extraSourceFiles>
 
     <actions>

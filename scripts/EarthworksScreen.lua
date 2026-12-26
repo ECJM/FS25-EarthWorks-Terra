@@ -18,6 +18,8 @@ local Screen = EarthworksScreen
 Screen.MOD_DIR    = g_currentModDirectory or ""
 Screen.PIXEL_FILE = "textures/pixel.png"  -- wit vlakje voor alle effen vlakken
 Screen.SHAPE_FILE = "textures/shapes.png" -- witte vormen van 64 x 64: schijf, driehoek (punt omlaag), afgerond vierkant, bak
+Screen.TRIANGLE_FILE = "textures/triangle.png" -- een rechthoekige driehoek met ruime lege randen, voor gevulde vlakken
+Screen.ICON_FILE  = "textures/icons.png"  -- de pictogrammen van de nieuwe stijl (EarthworksModern.lua): vakjes van 64 x 64, 8 per rij
 Screen.images     = {}                    -- bestandsnaam -> overlay (of false)
 Screen.fonts      = {}                    -- "regular" / "bold" -> de letters (of false)
 
@@ -53,7 +55,52 @@ local C = {
     trackDark = hex("2b2c30"), steel = hex("5c5f66"), cyan = hex("29c5e6"),
     cylinder = hex("2b2c30"), rod = hex("c9ccd2"), counter = hex("50535b"), grille = hex("1c1d20"),
     mapRed = hex("e23b30", 0.55), mapGreen = hex("3cc24a", 0.55), mapBlue = hex("2f80ed", 0.55), mapGrey = hex("c4c4cc", 0.35),
+    -- in het gele scherm gelijk aan een kleur hierboven, in de nieuwe stijl een eigen kleur
+    sky = hex("8f7140"), side = hex("7c6136"), grid = hex("7c6136"), design = hex("3a2c18"), ring = hex("ffffff"), ink = hex("ffffff"),
+    hover = { 1, 1, 1, 0.15 },
 }
+Screen.hex, Screen.C, Screen.SHAPE = hex, C, { disc = DISC, triangle = TRIANGLE, rounded = ROUNDED, bucket = BUCKET }
+
+-- De kleuren van het gele scherm, met die van own (de nieuwe stijl) eroverheen; nil = alleen geel. soil (de gevulde
+-- grond onder een doorsnede) heeft alleen de nieuwe stijl.
+local CLASSIC = {}
+for key, color in pairs(C) do
+    CLASSIC[key] = color
+end
+function Screen.setPalette(own)
+    for key, color in pairs(CLASSIC) do
+        C[key] = own ~= nil and own[key] or color
+    end
+    C.soil = own ~= nil and own.soil or nil
+end
+
+-- Kiest de speler de nieuwe stijl (licht of donker), dan de module die hem tekent (EarthworksModern), anders nil
+function Screen.modern()
+    return Screen.settings.style ~= "classic" and EarthworksModern or nil
+end
+
+-- Staat dit onderdeel uit? In de nieuwe stijl de overlays, in beide stijlen de soorten piepjes (above, on, below)
+function Screen.isOff(key)
+    return Screen.settings.off[key] == true
+end
+
+-- De vakken van dit beeld: de indeling uit het menu, of een vak op het hele beeld (Screen.full); slot = welk aanzicht
+Screen.full = nil
+function Screen.panels()
+    local M, layout, list = Screen.modern(), Screen.settings.layout, {}
+    if M ~= nil and Screen.full ~= nil and Screen.full <= #Screen.LAYOUTS[layout] then
+        return { { x = M.VIEWS.x, y = M.VIEWS.y, w = M.VIEWS.w, h = M.VIEWS.h, slot = Screen.full } }
+    end
+    for i, r in ipairs(Screen.LAYOUTS[layout]) do
+        if M ~= nil then -- dezelfde indeling in het grotere vlak van de nieuwe stijl
+            local kx, ky = M.VIEWS.w / 477, M.VIEWS.h / 227
+            list[i] = { x = M.VIEWS.x + (r.x - 38) * kx, y = M.VIEWS.y + (r.y - 80) * ky, w = r.w * kx, h = r.h * ky, slot = i }
+        else
+            list[i] = { x = r.x, y = r.y, w = r.w, h = r.h, slot = i }
+        end
+    end
+    return list
+end
 
 -- De vakken van het werkscherm per indeling (1, 2 of 3 vakken); name staat in het menu
 Screen.LAYOUTS = {
@@ -63,10 +110,10 @@ Screen.LAYOUTS = {
       { x = 38, y = 193, w = 140, h = 114, name = "LINKSONDER" } },
 }
 -- De aanzichten: in deze volgorde bladert het menu erdoor; per aanzicht de functie die hem tekent en de naam
-Screen.VIEW_ORDER = { "plan", "profile", "section", "view3d" }
+Screen.VIEW_ORDER = { "plan", "profile", "section", "cutfill", "view3d" }
 Screen.VIEW_INFO = {
     plan = { "drawPlan", "BOVENAANZICHT" }, profile = { "drawProfile", "ZIJAANZICHT" },
-    section = { "drawSection", "DWARSPROFIEL" }, view3d = { "drawView3d", "3D" },
+    section = { "drawSection", "DWARSPROFIEL" }, view3d = { "drawView3d", "3D" }, cutfill = { "drawCutFill", "CUT / FILL" },
 }
 -- De keuzes uit het menu, voor alle savegames bewaard (modSettings). above / below: groen van zoveel m boven tot
 -- zoveel m onder het doel; daarboven rood, daaronder blauw. yaw / tilt: de camera van het 3D-aanzicht (graden rond de
@@ -75,9 +122,12 @@ Screen.VIEW_INFO = {
 -- beep / volume: piepjes en hun volume (0,1-1). point: het meetpunt op de bak voor de lichtbalk en de piepjes.
 -- overcut: waarschuwen als een punt van de bak onder het groen zit. map: de kaart in het bovenaanzicht. line: sturen
 -- langs de lijn A-B. lang: de taal. pin: de pincode van het inlogscherm (4 cijfers). brightness: helderheid van het glas.
+-- style: het gele scherm (classic) of de nieuwe Earthworks, licht of donker. ribbon: de acht tegels daarvan (twee keer
+-- vier). off: wat uit staat (overlays en soorten piepjes). offsets: bewaarde offsets (m).
 -- rotator: wat er tussen steel en bak zit (Screen.COUPLERS); het beeld tekent het, en de bak kantelt (en draait) mee.
 Screen.settings = { layout = 3, slots = { "plan", "section", "profile" }, above = 0.02, below = 0.02, yaw = 0, tilt = 42,
-    zooms = { plan = 1, profile = 1, section = 1, view3d = 1 },
+    zooms = { plan = 1, profile = 1, section = 1, view3d = 1, cutfill = 1 },
+    style = "classic", off = {}, offsets = {}, ribbon = { "cutLeft", "cutCenter", "cutRight", "elevation", "offline", "slope", "roll", "bucket" },
     beep = false, volume = 0.7, point = "center", overcut = true, map = true, line = false, lang = "en", pin = "0000", brightness = 1,
     corner = "br", size = "medium", rotator = "fixed" }
 -- Van buitenaf (third person): het werkscherm als venster in een hoek van het beeld; breedte = deel van het beeld
@@ -85,6 +135,8 @@ Screen.CORNERS = { "br", "tr", "tl", "bl", "off" }
 Screen.CORNER_NAMES = { br = "RECHTSONDER", tr = "RECHTSBOVEN", tl = "LINKSBOVEN", bl = "LINKSONDER", off = "UIT" }
 Screen.SIZES = { "small", "medium", "large" }
 Screen.SIZE_NAMES = { small = "KLEIN", medium = "MIDDEL", large = "GROOT" }
+Screen.STYLES = { "classic", "light", "dark" }
+Screen.STYLE_NAMES = { classic = "GEEL", light = "NIEUW LICHT", dark = "NIEUW DONKER" }
 Screen.COUPLERS = { "fixed", "tilt", "rotator" }
 Screen.COUPLER_NAMES = { fixed = "VASTE BAK", tilt = "KANTELSTUK", rotator = "DRAAIKANTELSTUK" }
 Screen.COUPLER_HINTS = { fixed = "DE BAK STAAT VAST AAN DE STEEL", tilt = "DE BAK KANTELT MEE", rotator = "DE BAK DRAAIT EN KANTELT MEE" }
@@ -147,6 +199,9 @@ for _, row in ipairs({ -- Nederlands, Engels, Duits
     { "STEEL", "STICK", "STIEL" }, { "VASTE BAK", "FIXED BUCKET", "FESTER LÖFFEL" }, { "KANTELSTUK", "TILT COUPLER", "SCHWENKADAPTER" },
     { "DE BAK KANTELT MEE", "THE BUCKET TILTS ALONG", "DER LÖFFEL KIPPT MIT" },
     { "DE BAK STAAT VAST AAN DE STEEL", "THE BUCKET IS FIXED TO THE STICK", "DER LÖFFEL SITZT FEST AM STIEL" },
+    { "CUT / FILL", "CUT / FILL", "ABTRAG / AUFTRAG" }, { "STIJL", "STYLE", "STIL" }, { "GEEL", "YELLOW", "GELB" },
+    { "NIEUW LICHT", "NEW LIGHT", "NEU HELL" }, { "NIEUW DONKER", "NEW DARK", "NEU DUNKEL" },
+    { "HOOG", "HIGH", "HOCH" }, { "GOED", "GOOD", "GUT" }, { "LAAG", "LOW", "TIEF" },
 }) do
     Screen.TEXT.en[row[1]], Screen.TEXT.de[row[1]] = row[2], row[3]
 end
@@ -159,6 +214,7 @@ end
 -- per toestand de tijd tussen twee piepjes in seconden en het eigen geluid
 Screen.BEEP = { above = 0.25, on = 0.28, below = 0.8, overcut = 0.12,
     files = { above = "sounds/hoog.ogg", on = "sounds/goed.ogg", below = "sounds/laag.ogg", overcut = "sounds/diep.ogg" } } -- tools/maak-geluiden.ps1
+Screen.OFFSETS_MAX = 5 -- zoveel bewaarde offsets
 Screen.TILT_MIN, Screen.TILT_MAX, Screen.ZOOM_MIN, Screen.ZOOM_MAX = 10, 85, 0.5, 2
 Screen.LIGHTBAR = { x = 13, mid = 194, w = 21, seg = 10, gap = 2, n = 9 } -- n blokjes boven en n onder het midden
 
@@ -359,6 +415,24 @@ function Screen.loadSettings()
         if coupler == "true" or Screen.COUPLER_NAMES[coupler] ~= nil then
             S.rotator = coupler == "true" and "rotator" or coupler
         end
+        if Screen.STYLE_NAMES[xml:getString("earthworks.style")] ~= nil then
+            S.style = xml:getString("earthworks.style")
+        end
+        for key in string.gmatch(xml:getString("earthworks.off") or "", "%w+") do
+            S.off[key] = true
+        end
+        for value in string.gmatch(xml:getString("earthworks.offsets") or "", "[%-%.%d]+") do
+            if #S.offsets < Screen.OFFSETS_MAX and tonumber(value) ~= nil then
+                S.offsets[#S.offsets + 1] = tonumber(value)
+            end
+        end
+        local tile = 0
+        for key in string.gmatch(xml:getString("earthworks.ribbon") or "", "%w+") do -- een onbekende naam toont een lege tegel
+            tile = tile + 1
+            if tile <= 8 then
+                S.ribbon[tile] = key
+            end
+        end
         for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
             local v = xml:getString("earthworks." .. name)
             if v == "true" or v == "false" then
@@ -400,6 +474,14 @@ function Screen.saveSettings()
             xml:setString("earthworks.outsideCorner", S.corner)
             xml:setString("earthworks.outsideSize", S.size)
             xml:setString("earthworks.tiltRotator", S.rotator)
+            xml:setString("earthworks.style", S.style)
+            xml:setString("earthworks.ribbon", table.concat(S.ribbon, ","))
+            xml:setString("earthworks.offsets", table.concat(S.offsets, ","))
+            local off = {}
+            for key, v in pairs(S.off) do
+                off[#off + 1] = v and key or nil
+            end
+            xml:setString("earthworks.off", table.concat(off, ","))
             for key, name in pairs({ beep = "beep", overcut = "overcut", map = "showMap", line = "lineGuidance" }) do
                 xml:setString("earthworks." .. name, tostring(S[key] == true))
             end
@@ -454,6 +536,9 @@ function Screen.beepInterval(s)
         return nil
     end
     local kind = off == 0 and "on" or s.guide > 0 and "above" or "below"
+    if Screen.isOff(kind) then
+        return nil
+    end
     return B[kind], kind
 end
 
@@ -799,14 +884,14 @@ function Screen.createCanvas(frame, brightness, flat)
     -- strook hooguit dat deel van het lettervak buiten het vlak laten zien, anders komt er een stukje buurletter mee.
     -- Een dekkende tegel binnen een groot vlak wordt zoveel langer dat hij zijn schuine kanten helemaal dekt; de buurtegel
     -- tekent daar dezelfde inhoud, en zonder dat bleven er driehoekjes open naast de stroken van de randtegels.
-    local function para(ovl, Cx, Cy, Ax, Ay, Bx, By, edgeA, edgeB, opaque, texSafe)
+    local function para(ovl, Cx, Cy, Ax, Ay, Bx, By, edgeA, edgeB, opaque, texSafe, texSafeB, wide)
         local la2, lb2 = Ax * Ax + Ay * Ay, Bx * Bx + By * By
         if la2 < 0.09 or lb2 < 0.09 then
             return -- kleiner dan een derde pixel
         end
         local Lx, Ly, Sx, Sy, edge = Ax, Ay, Bx, By, edgeA
         if lb2 > la2 then
-            Lx, Ly, Sx, Sy, edge = Bx, By, Ax, Ay, edgeB
+            Lx, Ly, Sx, Sy, edge, texSafe = Bx, By, Ax, Ay, edgeB, texSafeB
         end
         local lenL = math.sqrt(Lx * Lx + Ly * Ly)
         local ex, ey = Lx / lenL, Ly / lenL
@@ -816,13 +901,16 @@ function Screen.createCanvas(frame, brightness, flat)
             return
         end
         local m = 1
-        if texSafe ~= nil then
+        if wide then -- de lege rand is zo ruim dat een strook zijn scheve kanten helemaal mag dekken
+            m = math.ceil(math.abs(sPar) / (texSafe * lenL))
+            lenL = lenL + math.abs(sPar) / math.clamp(m, 1, 200)
+        elseif texSafe ~= nil then
             m = math.ceil(math.abs(sPar) / (2 * texSafe * lenL))
         elseif edge then
             m = math.ceil(math.abs(sPar) / step)
         end
         m = math.clamp(m, 1, 200)
-        local T = thick / m + ((m > 1 and opaque) and 0.2 or 0)
+        local T = thick / m + ((m > 1 and (opaque or wide)) and 0.2 or 0)
         if m == 1 and opaque and not edge and texSafe == nil then
             lenL = lenL + math.abs(sPar)
         end
@@ -834,9 +922,10 @@ function Screen.createCanvas(frame, brightness, flat)
 
     -- Een rechthoek op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot. tex = {s0, t0, s1, t1}:
     -- de texture van linksonder tot rechtsboven (in de eigen stand van de rechthoek), of nil voor een effen vlak.
-    -- soft = een letter (rond de letter is de afbeelding leeg en er liggen andere letters naast).
+    -- soft = een letter (rond de letter is de afbeelding leeg en er liggen andere letters naast). wide = de driehoek: leeg
+    -- tot een halve breedte buiten het vakje.
     local item
-    function item(ovl, u, v, w, h, rot, tex, soft, opaque, level)
+    function item(ovl, u, v, w, h, rot, tex, soft, opaque, level, wide)
         local c, s = math.cos(rot or 0), math.sin(rot or 0)
         local e1u, e1v = w * c, w * s
         local e2u, e2v = -h * s, h * c
@@ -853,7 +942,7 @@ function Screen.createCanvas(frame, brightness, flat)
                     local half = 0.25 + o * 0.5
                     local part4 = tex and { tex[1] + (0.5 + a - half) * (tex[3] - tex[1]), tex[2] + (0.5 + b - half) * (tex[4] - tex[2]),
                                             tex[1] + (0.5 + a + half) * (tex[3] - tex[1]), tex[2] + (0.5 + b + half) * (tex[4] - tex[2]) }
-                    item(ovl, u + a * e1u + b * e2u, v + a * e1v + b * e2v, w * half * 2, h * half * 2, rot, part4, soft, opaque, level + 1)
+                    item(ovl, u + a * e1u + b * e2u, v + a * e1v + b * e2v, w * half * 2, h * half * 2, rot, part4, soft, opaque, level + 1, wide)
                 end
             end
             return
@@ -871,18 +960,33 @@ function Screen.createCanvas(frame, brightness, flat)
             local ex, ey = qx - (cx + k[1] * Ax + k[2] * Bx), qy - (cy + k[1] * Ay + k[2] * By)
             err = math.max(err, math.sqrt(ex * ex + ey * ey))
         end
+        local nb = 1 -- n tegels langs e1, nb langs e2
         if err > tolerance then
             n = math.min(10, math.ceil(math.sqrt(err / tolerance)))
+            -- de afwijking langs elke zijde apart, en die van de hoeken: langs de korte zijde (een lijn) zijn er minder nodig
+            local ea = math.sqrt((ax1 + ax0 - 2 * cx) ^ 2 + (ay1 + ay0 - 2 * cy) ^ 2) * 0.5
+            local eb = math.sqrt((bx1 + bx0 - 2 * cx) ^ 2 + (by1 + by0 - 2 * cy) ^ 2) * 0.5
+            local across = Ax * Ax + Ay * Ay < Bx * Bx + By * By -- e1 is de korte zijde
+            if across then
+                ea, eb = eb, ea
+            end
+            local corner = math.max(err - ea - eb, 0)
+            while nb < n and ea / (n * n) + eb / (nb * nb) + corner / (n * nb) > tolerance do
+                nb = nb + 1
+            end
+            if across then
+                n, nb = nb, n
+            end
         end
         hasTex = tex ~= nil
         -- Buiten het venster van een letter is minstens 2% leeg: boven de rand van het vakje, onder het stukje rand
         -- dat over is plus de lege bovenkant van het vakje eronder
-        local texSafe = (soft and hasTex) and 0.02 * n or nil
-        local grow = n > 1 and overlap or 0                  -- tegels een fractie laten overlappen tegen naadjes
-        local h1u, h1v, h2u, h2v = e1u * 0.5 / n, e1v * 0.5 / n, e2u * 0.5 / n, e2v * 0.5 / n
+        local safe = wide and 0.45 or (soft and hasTex) and 0.02 or nil
+        local grow = (n > 1 or nb > 1) and overlap or 0                  -- tegels een fractie laten overlappen tegen naadjes
+        local h1u, h1v, h2u, h2v = e1u * 0.5 / n, e1v * 0.5 / n, e2u * 0.5 / nb, e2v * 0.5 / nb
         for i = 0, n - 1 do
-            for j = 0, n - 1 do
-                local fa, fb = (i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5
+            for j = 0, nb - 1 do
+                local fa, fb = (i + 0.5) / n - 0.5, (j + 0.5) / nb - 0.5
                 local tu, tv = u + fa * e1u + fb * e2u, v + fa * e1v + fb * e2v
                 local Cx, Cy = toPx(tu, tv)
                 local px1, py1 = toPx(tu + h1u, tv + h1v)
@@ -897,8 +1001,8 @@ function Screen.createCanvas(frame, brightness, flat)
                     ok = math.abs(tDet) > 0.000001
                     tS0 = tex[1] + (i / n) * (tex[3] - tex[1])
                     tS1 = tex[1] + ((i + 1) / n) * (tex[3] - tex[1])
-                    tT0 = tex[2] + (j / n) * (tex[4] - tex[2])
-                    tT1 = tex[2] + ((j + 1) / n) * (tex[4] - tex[2])
+                    tT0 = tex[2] + (j / nb) * (tex[4] - tex[2])
+                    tT1 = tex[2] + ((j + 1) / nb) * (tex[4] - tex[2])
                 end
                 if ok then
                     if grow > 0 then
@@ -908,7 +1012,7 @@ function Screen.createCanvas(frame, brightness, flat)
                             TBx, TBy = TBx * (1 + 2 * grow / lb), TBy * (1 + 2 * grow / lb)
                         end
                     end
-                    para(ovl, Cx, Cy, TAx, TAy, TBx, TBy, i == 0 or i == n - 1, j == 0 or j == n - 1, opaque, texSafe)
+                    para(ovl, Cx, Cy, TAx, TAy, TBx, TBy, i == 0 or i == n - 1, j == 0 or j == nb - 1, opaque, safe and safe * n, safe and safe * nb, wide)
                 end
             end
         end
@@ -927,6 +1031,7 @@ function Screen.createCanvas(frame, brightness, flat)
 
     -- Een rechthoek in kleur { r, g, b, a } op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot.
     -- Zonder ovl een effen vlak; met ovl en tex = { s0, t0, s1, t1 } dat stuk van de afbeelding (een vorm of een letter).
+    -- tex.wide: de driehoek van g.fill, met ruime lege randen.
     function cv.draw(color, u, v, w, h, rot, ovl, tex)
         local a = color[4] or 1
         ovl = ovl or pixel
@@ -934,7 +1039,7 @@ function Screen.createCanvas(frame, brightness, flat)
             return
         end
         setOverlayColor(ovl, light(color[1]), light(color[2]), light(color[3]), a)
-        item(ovl, u, v, w, h, rot or 0, tex, tex ~= nil, tex == nil and a >= 1)
+        item(ovl, u, v, w, h, rot or 0, tex, tex ~= nil, tex == nil and a >= 1, nil, tex ~= nil and tex.wide)
     end
 
     -- Draaiing staat per overlay; terugzetten zodat een volgend gebruik weer recht begint
@@ -1073,7 +1178,8 @@ function Screen.createPen(cv)
     end
 
     -- Gevulde bolle veelhoek pts = { x1, y1, x2, y2, ... }; met v alleen het deel binnen dat vak. Getekend als stroken
-    -- langs de langste zijde, zo dun dat de schuine randen hooguit een paar tiende pixel verspringen.
+    -- langs de langste zijde, zo dun dat de schuine randen hooguit een paar tiende pixel verspringen; zijn dat er veel, dan
+    -- als driehoeken (g.fill).
     local pxu = cv.pixelHeight / cv.height -- pixels op het beeld per eenheid van het tekenvlak
     function g.poly(pts, color, v)
         if v ~= nil then
@@ -1117,6 +1223,10 @@ function Screen.createPen(cv)
             end
         end
         local m = math.clamp(math.ceil(H * pxu * slope / 0.75), 1, math.clamp(math.floor(H * pxu), 1, 100))
+        if m > 3 * (n - 2) and (color[4] or 1) >= 1 then
+            g.fill(pts, color)
+            return
+        end
         local T = H / m
         for k = 0, m - 1 do
             local tc, lo, hi = t0 + (k + 0.5) * T, math.huge, -math.huge
@@ -1131,6 +1241,54 @@ function Screen.createPen(cv)
                 local sm = (lo + hi) * 0.5
                 cv.draw(color, sm * ex - tc * ey, sm * ey + tc * ex, hi - lo, T + (m > 1 and 1 / pxu or 0), math.atan2(ey, ex))
             end
+        end
+    end
+
+    -- Gevulde bolle veelhoek zoals g.poly, maar als driehoeken uit een afbeelding: elke driehoek is hooguit twee plaatjes,
+    -- hoe groot hij ook is (g.poly heeft dan honderd stroken nodig). Voor de grote vlakken van de nieuwe stijl.
+    local triangle = Screen.getImage(Screen.MOD_DIR .. Screen.TRIANGLE_FILE)
+    local RIGHT, LEFT = { 0.25, 0.25, 0.75, 0.75, wide = true }, { 0.75, 0.25, 0.25, 0.75, wide = true }
+    local function corner(ax, ay, bx, by, hx, hy, h, rot, color, tex) -- rechte hoek op (ax, ay), been naar (bx, by), h omhoog
+        local w, o = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2), 0.5 / pxu -- aan elke kant een halve pixel groter: geen naden
+        local kw, kh = w > 0 and o / w * 0.5 or 0, o / h * 0.5
+        cv.draw(color, (ax + bx + hx) * 0.5 + (bx - ax) * kw + hx * kh, (ay + by + hy) * 0.5 + (by - ay) * kw + hy * kh, w + 3 * o, h + 3 * o, rot, triangle, tex)
+    end
+    function g.fill(pts, color, v)
+        if v ~= nil then
+            pts = Screen.clipPoly(pts, v.x, v.y, v.x + v.w, v.y + v.h)
+        end
+        local u, w, n = {}, {}, #pts / 2
+        for i = 1, n do -- naar het tekenvlak (midden = 0 0, y omhoog)
+            u[i], w[i] = pts[2 * i - 1] * sx - ox, oy - pts[2 * i] * sy
+        end
+        for i = 2, triangle ~= nil and n - 1 or 0 do
+            local a, b, c, best = 1, i, i + 1, 0
+            for _, e in ipairs({ { 1, i, i + 1 }, { i, i + 1, 1 }, { i + 1, 1, i } }) do -- a-b wordt de langste zijde
+                local len = (u[e[1]] - u[e[2]]) ^ 2 + (w[e[1]] - w[e[2]]) ^ 2
+                if len > best then
+                    a, b, c, best = e[1], e[2], e[3], len
+                end
+            end
+            if (u[b] - u[a]) * (w[c] - w[a]) - (w[b] - w[a]) * (u[c] - u[a]) < 0 then
+                a, b = b, a -- c links van a-b
+            end
+            local len = math.sqrt(best)
+            local ex, ey = (u[b] - u[a]) / len, (w[b] - w[a]) / len
+            local t, h = (u[c] - u[a]) * ex + (w[c] - w[a]) * ey, (w[c] - w[a]) * ex - (u[c] - u[a]) * ey
+            if len > 0 and h * pxu > 0.3 then
+                local fx, fy, rot = u[a] + ex * t, w[a] + ey * t, math.atan2(ey, ex) -- de voet van de hoogtelijn uit c
+                corner(fx, fy, u[b], w[b], -ey * h, ex * h, h, rot, color, RIGHT)
+                corner(fx, fy, u[a], w[a], -ey * h, ex * h, h, rot, color, LEFT)
+            end
+        end
+    end
+
+    -- Pictogram n uit icons.png (EarthworksModern.ICONS), om het midden (cx, cy)
+    local icons = Screen.getImage(Screen.MOD_DIR .. Screen.ICON_FILE)
+    function g.icon(n, cx, cy, size, color, rot)
+        if icons ~= nil then
+            local x, y = (n - 1) % 8 * 64, math.floor((n - 1) / 8) * 64
+            cv.draw(color, cx * sx - ox, oy - cy * sy, size * sx, size * sy, rot, icons, { (x + 3) / 512, 1 - (y + 61) / 256, (x + 61) / 512, 1 - (y + 3) / 256 })
         end
     end
 
@@ -1742,6 +1900,9 @@ end
 -- weg), of nil achter de camera; toViewer(p) de richting naar de kijker; light de richting naar het licht (lengte 1).
 -- Alleen vlakken naar de kijker toe, van achter naar voor, en hoe meer naar het licht hoe lichter.
 function Screen.drawMachine(g, v, s, project, toViewer, light)
+    if Screen.modern() ~= nil and Screen.isOff("machine") then
+        return
+    end
     local list = {}
     for _, f in ipairs(Screen.machineFaces(s)) do
         local tx, ty, tz = toViewer(f.c)
@@ -1777,22 +1938,31 @@ end
 
 -- Het werkscherm in pixels van het voorbeeldscherm: op het glas en in het menu precies hetzelfde
 function Screen.paint(g, s)
+    local M = Screen.modern()
+    Screen.setPalette(M ~= nil and (s.keypad and M.menuColors() or M.COLORS) or nil)
     if s.keypad then
         Screen.drawLogin(g, s)
         return
     end
-    Screen.drawFrame(g, s)
-    Screen.drawLightbar(g, s)
-    for i, v in ipairs(Screen.LAYOUTS[Screen.settings.layout]) do
-        Screen[Screen.VIEW_INFO[Screen.settings.slots[i]][1]](g, s, v)
+    local frame = M or Screen
+    frame.drawFrame(g, s)
+    frame.drawLightbar(g, s)
+    for _, v in ipairs(Screen.panels()) do
+        local name = Screen.VIEW_INFO[Screen.settings.slots[v.slot]][1]
+        local draw = M ~= nil and M[name] or Screen[name]
+        draw(g, s, v)
     end
-    Screen.drawValues(g, s)
+    frame.drawValues(g, s)
     if s.overcut and (getTimeSec() * 4) % 2 < 1.3 then -- te diep: een knipperende rode rand om de vakken
-        for _, r in ipairs({ { 35, 77, 483, 3 }, { 35, 307, 483, 3 }, { 35, 77, 3, 233 }, { 515, 77, 3, 233 } }) do
+        local x, y, w, h = 38, 80, 477, 227
+        if M ~= nil then
+            x, y, w, h = M.VIEWS.x, M.VIEWS.y, M.VIEWS.w, M.VIEWS.h
+        end
+        for _, r in ipairs({ { x - 3, y - 3, w + 6, 3 }, { x - 3, y + h, w + 6, 3 }, { x - 3, y - 3, 3, h + 6 }, { x + w, y - 3, 3, h + 6 } }) do
             g.rect(r[1], r[2], r[3], r[4], C.red)
         end
-        g.rect(236, 80, 82, 16, C.red)
-        g.text("TE DIEP", 277, 92, 7, C.white, true, 0.5)
+        g.rect(x + 198, y, 82, 16, C.red)
+        g.text("TE DIEP", x + 239, y + 12, 7, C.white, true, 0.5)
     end
 end
 
@@ -1820,7 +1990,7 @@ end
 --   offset, feet de offset in meter, en true als het spel op mijlen staat (dan toont het scherm voet)
 function Screen.getState(vehicle)
     local spec = vehicle.spec_earthworks
-    local s = { m = Earthworks.measure(vehicle), offset = spec.offset, feet = g_i18n ~= nil and g_i18n.useMiles == true, tip = 0, machine = spec.machine }
+    local s = { m = Earthworks.measure(vehicle), offset = spec.offset, feet = g_i18n ~= nil and g_i18n.useMiles == true, tip = 0, machine = spec.machine, autos = spec.autos }
     -- het cijferblok in plaats van het werkscherm: niet ingelogd, of in het menu een nieuwe pincode kiezen
     s.keypad = spec.loggedIn ~= true and "login" or (Screen.menu ~= nil and Screen.menu.newPin and "new") or nil
     local mx, _, mz = getWorldTranslation(vehicle.rootNode)
@@ -1933,6 +2103,10 @@ end
 
 -- De titelbalk: geel tot de rand van het glas, met de tijd, het merkteken en vier pictogrammen (scherm, bel, taal, kaart)
 function Screen.drawTitle(g)
+    if Screen.modern() ~= nil then
+        Screen.modern().drawTitle(g)
+        return
+    end
     g.rect(0, 16, 571, 31, C.yellow) -- tot de rand van het glas: geen zwart opzij
     g.rect(0, 47, 571, 318, C.panel)
 
@@ -2031,7 +2205,8 @@ end
 
 -- Dwarsprofiel: de bak van achteren gezien, met het terrein en het doel onder de snijkant
 function Screen.drawSection(g, s, v)
-    g.rect(v.x, v.y, v.w, v.h, C.sand)
+    local M = Screen.modern()
+    g.rect(v.x, v.y, v.w, v.h, C.sky)
     if s.m == nil then
         return
     end
@@ -2054,7 +2229,13 @@ function Screen.drawSection(g, s, v)
     local function S(a, y)
         return cx + a * k, cy - (y - c[2]) * k
     end
-    for i = 0, n - 1 do -- de grond onder het terrein, in kolommen
+    if M ~= nil then
+        M.soil(g, v, n, function(i)
+            local a, wx, wz = across(i)
+            return S(a, s.designY(wx, wz) or s.terrain(wx, wz))
+        end)
+    end
+    for i = 0, M == nil and n - 1 or -1 do -- de grond onder het terrein, in kolommen
         local a, wx, wz = across(i + 0.5)
         local _, top = S(a, s.terrain(wx, wz))
         top = math.clamp(top, v.y, v.y + v.h)
@@ -2072,6 +2253,18 @@ function Screen.drawSection(g, s, v)
         end
         return nil
     end, 2, C.green)
+    if M ~= nil then
+        M.originalLine(g, s, v, n, function(i)
+            local a, wx, wz = across(i)
+            local y = s.designY(wx, wz)
+            if y ~= nil then
+                return S(a, y - s.offset)
+            end
+            return nil
+        end)
+        M.sectionBucket(g, s, v, S, hl, hx, hz)
+        return
+    end
     -- de bak: een vlak boven de snijkant, dat meekantelt
     local lx, ly = S(-hl * 0.5, e.left[2])
     local rx, ry = S(hl * 0.5, e.right[2])
@@ -2084,10 +2277,11 @@ end
 
 -- Zijaanzicht: de machine van opzij langs de giek, met het terrein en het doel
 function Screen.drawProfile(g, s, v)
-    g.rect(v.x, v.y, v.w, v.h, C.sandDark)
+    local M = Screen.modern()
+    g.rect(v.x, v.y, v.w, v.h, C.side)
     -- zoveel meter in beeld (70% voor de machine), en minstens 9 m hoog; in n stukjes
     local k0 = math.min(v.w / math.max(15, (s.reach + 0.5) / 0.7), v.h / 9)
-    local k = k0 / Screen.settings.zooms.profile
+    local k = k0 / (Screen.settings.zooms.profile * (M ~= nil and M.PROFILE_ZOOM or 1)) -- de nieuwe stijl staat dichter op de bak
     local span, n = v.w / k, 24
     -- hier staat het midden van de machine op het terrein; zoomen gaat rond de bak, die blijft op zijn plek
     local bucketUp = s.hand ~= nil and s.hand[2] - s.ground or 0
@@ -2099,6 +2293,12 @@ function Screen.drawProfile(g, s, v)
     local function along(i)
         local dist = i / n * span - (ox - v.x) / k
         return dist, s.mx + s.dx * dist, s.mz + s.dz * dist
+    end
+    if M ~= nil then
+        M.soil(g, v, n, function(i)
+            local dist, wx, wz = along(i)
+            return Q(dist, s.designY(wx, wz) or s.terrain(wx, wz))
+        end)
     end
     g.curve(v, n, function(i)
         local dist, wx, wz = along(i)
@@ -2114,7 +2314,18 @@ function Screen.drawProfile(g, s, v)
     end, 2, C.green)
 
     local px, py = Q(0.9, s.ground + 1.9) -- het draaipunt van de giek
-    g.circle(v, px, py, s.reach * k, 36, 1, C.label)
+    if M == nil then
+        g.circle(v, px, py, s.reach * k, 36, 1, C.label)
+    else
+        M.originalLine(g, s, v, n, function(i)
+            local dist, wx, wz = along(i)
+            local y = s.designY(wx, wz)
+            if y ~= nil then
+                return Q(dist, y - s.offset)
+            end
+            return nil
+        end)
+    end
     -- de kraan van rechts gezien (de giek wijst naar rechts): dichterbij = verder naar rechts op de machine
     Screen.drawMachine(g, v, s, function(p)
         local ax, az = p[1] - s.mx, p[3] - s.mz
@@ -2125,6 +2336,11 @@ function Screen.drawProfile(g, s, v)
         local tx, ty = Q(s.tip, s.m.edge.center[2])
         if tx > v.x and tx < v.x + v.w and ty > v.y and ty < v.y + v.h then
             g.box(tx, ty, 4, 4, C.edge, 0, DISC)
+        end
+        if M ~= nil then
+            local target = s.designY(s.m.edge.center[1], s.m.edge.center[3])
+            local _, y = Q(s.tip, target or 0)
+            M.focus(g, v, tx, ty, target ~= nil and y or nil)
         end
     end
 end
@@ -2172,6 +2388,13 @@ function Screen.drawPlan(g, s, v)
         local ax, az = wx - s.mx, wz - s.mz
         return cx + (ax * s.rx + az * s.rz) * k, cy - (ax * s.dx + az * s.dz) * k
     end
+    local m = Screen.menu
+    if m ~= nil then -- van het scherm terug naar de wereld, om een plek op de kaart aan te klikken
+        m.planAt = function(x, y)
+            local ax, az = (x - cx) / k, (cy - y) / k
+            return { s.mx + ax * s.rx + az * s.dx, s.mz + ax * s.rz + az * s.dz }
+        end
+    end
     local function outline(poly, t, color)
         local n = #poly
         for i = 1, n do
@@ -2180,6 +2403,10 @@ function Screen.drawPlan(g, s, v)
             local xb, yb = P(b.x, b.z)
             g.vline(v, xa, ya, xb, yb, t, color)
         end
+    end
+    local M = Screen.modern()
+    if M ~= nil then
+        M.planSurface(g, s, v, P)
     end
     if Screen.settings.map then -- de kaart: alleen de vakjes in dit vak, gekleurd tegen het doel (grijs buiten het ontwerp)
         local cell, map = Earthworks.MAP_CELL, Earthworks.getMap()
@@ -2213,9 +2440,9 @@ function Screen.drawPlan(g, s, v)
     local active = s.m ~= nil and s.m.design or nil
     for _, d in ipairs(s.m ~= nil and s.m.designs or {}) do
         if d ~= active then
-            outline(d.outline, 1, C.line)
+            outline(d.outline, 1, C.design)
             if type(d.bottom) == "table" then
-                outline(d.bottom, 1, C.line)
+                outline(d.bottom, 1, C.design)
             end
         end
     end
@@ -2225,9 +2452,11 @@ function Screen.drawPlan(g, s, v)
             outline(active.bottom, 2, C.green)
         end
     end
-    g.circle(v, cx, cy, s.reach * k, 48, 1, C.white)
+    if M == nil or not Screen.isOff("boundary") then
+        g.circle(v, cx, cy, s.reach * k, 48, 1, C.ring)
+    end
     -- de punten A en B, en de lijn ertussen (doorgetrokken als er langs gestuurd wordt)
-    local a, b = Earthworks.points.a, Earthworks.points.b
+    local a, b = Earthworks.linePoints()
     local dist = Earthworks.pointInfo()
     if dist ~= nil and dist > 0.01 then
         local ext = Screen.settings.line and 200 / dist or 0
@@ -2235,7 +2464,8 @@ function Screen.drawPlan(g, s, v)
         local xb, yb = P(b[1] + (b[1] - a[1]) * ext, b[3] + (b[3] - a[3]) * ext)
         g.vline(v, xa, ya, xb, yb, 1.5, C.cyan)
     end
-    for name, p in pairs({ A = a, B = b }) do
+    for name, p in pairs(M == nil and Earthworks.points or {}) do
+        name = string.upper(name)
         local x, y = P(p[1], p[3])
         if x > v.x + 6 and x < v.x + v.w - 6 and y > v.y + 6 and y < v.y + v.h - 6 then
             g.box(x, y, 9, 9, C.cyan, 0, DISC)
@@ -2253,6 +2483,27 @@ function Screen.drawPlan(g, s, v)
         local lx, ly = P(e.left[1], e.left[3])
         local rx, ry = P(e.right[1], e.right[3])
         g.vline(v, lx, ly, rx, ry, 1.5, C.edge)
+    end
+
+    if M ~= nil then
+        M.planOver(g, s, v, P)
+    end
+    if m ~= nil and m.inspect ~= nil then -- in het menu aangeklikt: zoveel af te graven of op te hogen op die plek
+        local wx, wz = m.inspect[1], m.inspect[2]
+        local x, y = P(wx, wz)
+        if x > v.x and x < v.x + v.w and y > v.y and y < v.y + v.h then
+            local cell = Earthworks.MAP_CELL
+            local row, target = Earthworks.getMap()[math.floor(wx / cell)], s.designY(wx, wz)
+            local d = target ~= nil and (row ~= nil and row[math.floor(wz / cell)] or s.terrain(wx, wz)) - target or nil
+            local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
+            g.box(x, y, 5, 5, C.edge, 0, DISC)
+            x, y = math.clamp(x, v.x + 32, v.x + v.w - 32), math.max(y - 12, v.y + 8)
+            g.rect(x - 32, y - 7, 64, 13, C.dark)
+            g.text(d ~= nil and string.format("%s %.2f %s", Screen.tr(d > 0 and "AFGRAVEN" or "OPHOGEN"), math.abs(d) * factor, unit) or "- - -", x, y + 2.5, 5.5, C.label, true, 0.5, 60)
+        end
+    end
+    if M ~= nil then
+        return
     end
 
     -- het merkteken linksboven
@@ -2302,17 +2553,28 @@ function Screen.drawView3d(g, s, v)
         return { x, s.terrain(x, z), z }
     end
 
+    local M = Screen.modern()
+    local function camera(p) -- een punt in de wereld gezien vanaf de camera: rechts, omhoog, vooruit
+        local ax, ay, az = p[1] - ex, p[2] - ey, p[3] - ez
+        return ax * rx + az * rz, ax * ux + ay * uy + az * uz, ax * fx + ay * fy + az * fz
+    end
+    local function onScreen(x, y, z)
+        return cx + x / z * focal, cy - y / z * focal
+    end
     -- het terrein als raster, ook achter de machine: de camera kan rond
     local N, a0, a1, w = 6, -1.1 * R, 1.4 * R, 1.1 * R
-    for i = 0, N do
+    for i = 0, (M == nil or not Screen.isOff("terrain")) and N or -1 do
         local side, along = -w + i / N * 2 * w, a0 + i / N * (a1 - a0)
         local pa, pb = ground(a0, side), ground(along, -w)
         for j = 1, 2 * N do
             local qa, qb = ground(a0 + j / (2 * N) * (a1 - a0), side), ground(along, -w + j / (2 * N) * 2 * w)
-            line(pa, qa, 1, C.sandDark)
-            line(pb, qb, 1, C.sandDark)
+            line(pa, qa, 1, C.grid)
+            line(pb, qb, 1, C.grid)
             pa, pb = qa, qb
         end
+    end
+    if M ~= nil then
+        M.surface3d(g, s, v, camera, onScreen, NEAR, { ex, ey, ez })
     end
     -- de ontwerpen: op hun eigen hoogte, buiten het ontwerp op het terrein
     local function outline(d, poly, t, color)
@@ -2327,9 +2589,9 @@ function Screen.drawView3d(g, s, v)
     local active = s.m ~= nil and s.m.design or nil
     for _, d in ipairs(s.m ~= nil and s.m.designs or {}) do
         if d ~= active then
-            outline(d, d.outline, 1, C.line)
+            outline(d, d.outline, 1, C.design)
             if type(d.bottom) == "table" then
-                outline(d, d.bottom, 1, C.line)
+                outline(d, d.bottom, 1, C.design)
             end
         end
     end
@@ -2339,11 +2601,11 @@ function Screen.drawView3d(g, s, v)
             outline(active, active.bottom, 2, C.green)
         end
     end
-    for i = 0, 47, 2 do -- de stippelcirkel
+    for i = 0, (M == nil or not Screen.isOff("boundary")) and 47 or -1, 2 do -- de stippelcirkel
         local a0, a1 = i / 48 * 2 * math.pi, (i + 1) / 48 * 2 * math.pi
-        line(ground(math.cos(a0) * R, math.sin(a0) * R), ground(math.cos(a1) * R, math.sin(a1) * R), 1, C.white)
+        line(ground(math.cos(a0) * R, math.sin(a0) * R), ground(math.cos(a1) * R, math.sin(a1) * R), 1, C.ring)
     end
-    local pa, pb = Earthworks.points.a, Earthworks.points.b -- de lijn A-B op zijn eigen hoogte
+    local pa, pb = Earthworks.linePoints() -- de lijn A-B op zijn eigen hoogte
     if Earthworks.pointInfo() ~= nil then
         local ext = Screen.settings.line and 2 * R / math.max(Earthworks.pointInfo(), 0.5) or 0
         local function from(p, q)
@@ -2352,6 +2614,17 @@ function Screen.drawView3d(g, s, v)
         line(from(pa, pb), from(pb, pa), 2, C.cyan)
     end
 
+    local function project(p)
+        local x, y, z = camera(p)
+        if z > NEAR then
+            return onScreen(x, y, z)
+        end
+        return nil
+    end
+    if M ~= nil then
+        M.shadow3d(g, s, v, project)
+        M.lines3d(s, line)
+    end
     -- de kraan, solide; daarna de snijkant erover
     Screen.drawMachine(g, v, s, function(p)
         local ax, ay, az = p[1] - ex, p[2] - ey, p[3] - ez
@@ -2364,6 +2637,28 @@ function Screen.drawView3d(g, s, v)
     if s.m ~= nil then
         line(s.m.edge.left, s.m.edge.right, 3, C.edge)
     end
+    if M ~= nil then
+        M.over3d(g, s, v, project, line)
+    end
+end
+
+-- Alleen de waarde, groot: hoeveel het meetpunt boven (rood) of onder (blauw) het doel zit, en de twee kanten eronder
+function Screen.drawCutFill(g, s, v)
+    g.rect(v.x, v.y, v.w, v.h, C.sky)
+    local factor, unit = s.feet and 3.28084 or 1, s.feet and "FT" or "M"
+    local function value(d)
+        return d ~= nil and string.format("%.2f", math.abs(d) * factor) or "-.--"
+    end
+    local d, level = s.guide, Screen.offGrade(s.guide) == 0
+    local cx, cy, size = v.x + v.w * 0.5, v.y + v.h * 0.5, math.min(v.w / 5.5, v.h / 3.2)
+    local cut = d ~= nil and d > 0
+    g.box(cx, cy - size * 1.15, size * 1.3, size * 0.5, (cut and not level) and C.red or C.grid, 0, TRIANGLE)
+    g.text(value(d), cx, cy + size * 0.5, size, level and C.green or C.ink, true, 0.5)
+    g.box(cx, cy + size * 1.0, size * 1.3, size * 0.5, (d ~= nil and not cut and not level) and C.blue or C.grid, math.pi, TRIANGLE)
+    local side = s.m ~= nil and s.m.cut or {}
+    g.text(value(side.left), v.x + 5, v.y + v.h - 26, 6, C.ink, true)
+    g.text(value(side.right), v.x + v.w - 5, v.y + v.h - 26, 6, C.ink, true, 1)
+    g.text(string.format("%s [%s]", Screen.tr(cut and "AFGRAVEN" or "OPHOGEN"), unit), v.x + 5, v.y + 11, 5, C.ink, false)
 end
 
 -- De balk onderaan: CUT of FILL links, midden en rechts, en de naam van de bak
@@ -2527,7 +2822,7 @@ function Screen.menuApply(id, dir)
     elseif id.kind == "offset" then
         Earthworks.actionEventOffset(m.vehicle, nil, nil, dir)
     elseif id.kind == "layout" then
-        S.layout = id.a
+        S.layout, Screen.full = id.a, nil
     elseif id.kind == "slot" and dir ~= nil then
         S.slots[id.a] = cycle(Screen.VIEW_ORDER, S.slots[id.a], dir)
     elseif id.kind == "set" and type(S[id.a]) == "boolean" then -- aan / uit: een klik op de regel of een pijl
@@ -2542,6 +2837,19 @@ function Screen.menuApply(id, dir)
         S.size = cycle(Screen.SIZES, S.size, dir)
     elseif id.kind == "set" and dir ~= nil and id.a == "rotator" then
         S.rotator = cycle(Screen.COUPLERS, S.rotator, dir)
+    elseif id.kind == "set" and dir ~= nil and id.a == "style" then
+        local cam, was = EarthworksModern.CAMERA, S.style
+        S.style = cycle(Screen.STYLES, S.style, dir)
+        if was == "classic" and S.yaw == 0 and S.tilt == 42 then -- een zelf gekozen camera blijft staan
+            S.yaw, S.tilt = cam.yaw, cam.tilt
+        elseif S.style == "classic" then
+            if S.yaw == cam.yaw and S.tilt == cam.tilt then
+                S.yaw, S.tilt = 0, 42
+            end
+            Earthworks.bench.on, Screen.full = false, nil -- diepte en helling is alleen in de nieuwe stijl weer uit te zetten
+        end
+    elseif id.kind == "off" then -- een overlay of een soort piepje aan of uit
+        S.off[id.a] = not S.off[id.a] or nil
     elseif id.kind == "set" and dir ~= nil and id.a == "volume" then
         S.volume = math.clamp(math.floor(S.volume * 10 + 0.5) / 10 + dir * 0.1, 0.1, 1)
         Screen.playBeep("on") -- meteen horen hoe hard
@@ -2557,8 +2865,11 @@ function Screen.menuApply(id, dir)
         local view = S.slots[id.a]
         S.zooms[view] = math.clamp(S.zooms[view] * (dir > 0 and 0.9 or 1 / 0.9), Screen.ZOOM_MIN, Screen.ZOOM_MAX)
     elseif id.kind == "pick" and dir == nil then
+        Earthworks.bench.on = false
         Earthworks.pickDesign(id.a, m.vehicle)
         m.popup = nil
+    elseif Screen.modern() ~= nil then
+        Screen.modern().menuApply(id, dir, m)
     end
 end
 
@@ -2582,12 +2893,19 @@ function Screen.drawMenu()
     local s = Screen.getState(veh)
     Screen.paint(g, s)
     m.state, m.hits = s, {}
-    for i, r in ipairs(s.keypad == nil and Screen.LAYOUTS[Screen.settings.layout] or {}) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
-        m.hits[#m.hits + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = menuId("orbit", i) }
+    for _, r in ipairs(s.keypad == nil and Screen.panels() or {}) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
+        m.hits[#m.hits + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = menuId("orbit", r.slot) }
+    end
+    if Screen.modern() ~= nil then
+        Screen.setPalette(Screen.modern().menuColors())
     end
     Screen.drawMenuControls(g, m, s)
     cv.finish()
 end
+
+-- Waar elk venster van het menu opent
+Screen.POPUPS = { tol = { Screen.LIGHTBAR.x + Screen.LIGHTBAR.w + 6, Screen.LIGHTBAR.mid - 46 }, layout = { 328, 54 }, sound = { 316, 40 }, screen = { 290, 40 },
+    lang = { 336, 40 }, map = { 344, 40 }, point = { 326, 154 }, points = { 300, 136 } }
 
 -- Wat je op het scherm zelf kunt aanklikken: de naam van het ontwerp (het gebied kiezen), de pijlen naast de offset
 -- (5 cm omhoog of omlaag), de pijlen in de lichtbalk (groen op hoogte) en het schermpje rechtsboven (indeling en
@@ -2616,7 +2934,7 @@ function Screen.drawMenuControls(g, m, s)
     local function spot(r, id)
         hit(r[1], r[2], r[3], r[4], id)
         if m.hover == id.key or (id.kind == "open" and m.popup == id.a) then
-            g.rect(r[1], r[2], r[3], r[4], { 1, 1, 1, 0.15 })
+            g.rect(r[1], r[2], r[3], r[4], C.hover)
         end
     end
     if s.keypad then -- alleen het cijferblok
@@ -2629,14 +2947,20 @@ function Screen.drawMenuControls(g, m, s)
     spot(spots.name, menuId("open", "name"))
     spot(spots.up, menuId("offset", nil, 1))
     spot(spots.down, menuId("offset", nil, -1))
-    spot({ L.x - 3, L.mid - 9, L.w + 6, 18 }, menuId("open", "tol"))
-    spot({ 522, 54, 38, 34 }, menuId("open", "layout"))
-    spot({ 460, 22, 26, 18 }, menuId("open", "screen"))  -- het schermpje: helderheid
-    spot({ 490, 22, 20, 18 }, menuId("open", "sound"))   -- de bel: piepjes
-    spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: taal, pincode en uitloggen
-    spot({ 538, 22, 22, 18 }, menuId("open", "map"))     -- het raster: de kaart
-    spot({ 522, 178, 38, 44 }, menuId("open", "point"))  -- de bak: meetpunt en te diep
-    spot({ 522, 316, 38, 34 }, menuId("open", "points")) -- het rondje: punten A-B, lijn en ontwerp hier
+    local M = Screen.modern()
+    local at = M ~= nil and M.POPUPS or Screen.POPUPS
+    if M ~= nil then
+        M.menuSpots(g, m, s, spot, menuId)
+    else
+        spot({ L.x - 3, L.mid - 9, L.w + 6, 18 }, menuId("open", "tol"))
+        spot({ 522, 54, 38, 34 }, menuId("open", "layout"))
+        spot({ 460, 22, 26, 18 }, menuId("open", "screen"))  -- het schermpje: helderheid
+        spot({ 490, 22, 20, 18 }, menuId("open", "sound"))   -- de bel: piepjes
+        spot({ 514, 22, 22, 18 }, menuId("open", "lang"))    -- het poppetje: taal, pincode en uitloggen
+        spot({ 538, 22, 22, 18 }, menuId("open", "map"))     -- het raster: de kaart
+        spot({ 522, 178, 38, 44 }, menuId("open", "point"))  -- de bak: meetpunt en te diep
+        spot({ 522, 316, 38, 34 }, menuId("open", "points")) -- het rondje: punten A-B, lijn en ontwerp hier
+    end
     m.popupFrom = #m.hits + 1 -- alles hierna hoort bij het open venster
     local function window(x, y, w, h)
         hit(x, y, w, h, menuId("window"))
@@ -2685,7 +3009,7 @@ function Screen.drawMenuControls(g, m, s)
             g.text(c.name, 44, y + 11, 6, c == current and C.yellow or C.white, c == current, 0, 204)
         end
     elseif m.popup == "tol" then
-        local x, y = L.x + L.w + 6, L.mid - 46
+        local x, y = at.tol[1], at.tol[2]
         window(x, y, 152, 92)
         g.text("GROEN OP HOOGTE", x + 8, y + 13, 6, C.label, true)
         for i, row in ipairs({ { "above", "BOVEN" }, { "below", "ONDER" } }) do
@@ -2695,7 +3019,7 @@ function Screen.drawMenuControls(g, m, s)
         end
         g.text("ERBOVEN ROOD, ERONDER BLAUW", x + 8, y + 85, 4.5, C.label)
     elseif m.popup == "layout" then
-        local x, y = 328, 54
+        local x, y = at.layout[1], at.layout[2]
         window(x, y, 188, 76 + #Screen.LAYOUTS[S.layout] * 31)
         g.text("INDELING", x + 12, y + 14, 6, C.label, true)
         for n, list in ipairs(Screen.LAYOUTS) do
@@ -2715,15 +3039,20 @@ function Screen.drawMenuControls(g, m, s)
             stepper(x + 12, ry + 9, 164, "slot", i, Screen.VIEW_INFO[S.slots[i]][2])
         end
     elseif m.popup == "sound" then
-        local x, y = 316, 40
-        window(x, y, 192, 92)
+        local x, y = at.sound[1], at.sound[2]
+        window(x, y, 192, 118)
         g.text("GELUID", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "PIEPJES", "beep", onOff("beep"))
         setting(x, y + 45, "VOLUME", "volume", string.format("%d %%", math.floor(S.volume * 100 + 0.5)))
-        g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 83, 4.5, C.label, false, 0, 176)
+        for i, row in ipairs({ { "above", "HOOG" }, { "on", "GOED" }, { "below", "LAAG" } }) do -- welke piepjes
+            local on = not Screen.isOff(row[1])
+            button(x + 8 + (i - 1) * 59, y + 73, 57, 20, menuId("off", row[1]), on and C.strip or C.dark)
+            g.text(row[2], x + 36.5 + (i - 1) * 59, y + 86, 6, on and C.yellow or C.label, on, 0.5, 53)
+        end
+        g.text("SNEL = HOOG   TOON = GOED   TRAAG = LAAG", x + 8, y + 109, 4.5, C.label, false, 0, 176)
     elseif m.popup == "screen" then
-        local x, y = 290, 40
-        window(x, y, 192, 175)
+        local x, y = at.screen[1], at.screen[2]
+        window(x, y, 192, 201)
         g.text("SCHERM", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "HELDERHEID", "brightness", string.format("%d %%", math.floor(S.brightness * 100 + 0.5)))
         g.text("VAN BUITEN (THIRD PERSON)", x + 8, y + 59, 6, C.label, true, 0, 176)
@@ -2732,8 +3061,9 @@ function Screen.drawMenuControls(g, m, s)
         g.text("BAK IN 3D", x + 8, y + 131, 6, C.label, true, 0, 176)
         setting(x, y + 137, "STEEL", "rotator", Screen.COUPLER_NAMES[S.rotator], 56)
         g.text(Screen.COUPLER_HINTS[S.rotator], x + 8, y + 169, 4.5, C.label, false, 0, 176)
+        setting(x, y + 175, "STIJL", "style", Screen.STYLE_NAMES[S.style], 56)
     elseif m.popup == "lang" then
-        local x, y = 336, 40
+        local x, y = at.lang[1], at.lang[2]
         window(x, y, 192, 86)
         g.text("TAAL", x + 8, y + 13, 6, C.label, true)
         stepper(x + 8, y + 19, 176, "set", "lang", Screen.LANGUAGE_NAMES[S.lang])
@@ -2741,7 +3071,7 @@ function Screen.drawMenuControls(g, m, s)
         action(x + 98, y + 47, 86, "logout", "UITLOGGEN")
         message(x + 8, y + 80)
     elseif m.popup == "map" then
-        local x, y = 344, 40
+        local x, y = at.map[1], at.map[2]
         window(x, y, 192, 104)
         g.text("KAART VAN DE BAK (BOVENAANZICHT)", x + 8, y + 13, 6, C.label, true, 0, 176)
         setting(x, y + 19, "TONEN", "map", onOff("map"))
@@ -2750,14 +3080,14 @@ function Screen.drawMenuControls(g, m, s)
         g.text("ROOD = HOOG   GROEN = GOED   BLAUW = LAAG", x + 8, y + 84, 4.5, C.label, false, 0, 176)
         message(x + 8, y + 97)
     elseif m.popup == "point" then
-        local x, y = 326, 154
+        local x, y = at.point[1], at.point[2]
         window(x, y, 192, 92)
         g.text("MEETPUNT OP DE BAK", x + 8, y + 13, 6, C.label, true)
         setting(x, y + 19, "PUNT", "point", Screen.POINT_NAMES[S.point])
         setting(x, y + 45, "TE DIEP", "overcut", onOff("overcut"))
-        g.text("LICHTBALK EN PIEPJES VOLGEN DIT PUNT", x + 8, y + 83, 4.5, C.label, false, 0, 176)
+        g.text(M ~= nil and "FOCUSPUNT EN PIEPJES VOLGEN DIT PUNT" or "LICHTBALK EN PIEPJES VOLGEN DIT PUNT", x + 8, y + 83, 4.5, C.label, false, 0, 176)
     elseif m.popup == "points" then
-        local x, y = 300, 136
+        local x, y = at.points[1], at.points[2]
         window(x, y, 216, 192)
         g.text("PUNTEN MET DE BAK", x + 8, y + 13, 6, C.label, true)
         action(x + 8, y + 19, 64, "pointA", "A HIER")
@@ -2776,6 +3106,8 @@ function Screen.drawMenuControls(g, m, s)
         action(x + 8, y + 142, 98, "levelHere", "VLAK HIER")
         action(x + 110, y + 142, 98, "slopeAB", "HELLING A-B")
         message(x + 8, y + 182)
+    elseif M ~= nil and m.popup ~= nil then
+        M.drawPopup(g, m, s, { window = window, button = button, stepper = stepper, setting = setting, action = action, message = message, onOff = onOff, id = menuId })
     end
 end
 
@@ -2822,6 +3154,8 @@ function Screen.mouseEvent(posX, posY, isDown, isUp, button)
     end
     if button == Input.MOUSE_BUTTON_LEFT and id.kind == "orbit" and Screen.settings.slots[id.a] == "view3d" then
         m.drag = { x = x, y = y }
+    elseif button == Input.MOUSE_BUTTON_LEFT and id.kind == "orbit" and Screen.settings.slots[id.a] == "plan" and m.planAt ~= nil then
+        m.inspect = m.planAt(x, y)
     elseif button == Input.MOUSE_BUTTON_LEFT then
         Screen.menuApply(id, id.dir)
     elseif button == Input.MOUSE_BUTTON_WHEEL_UP or button == Input.MOUSE_BUTTON_WHEEL_DOWN then

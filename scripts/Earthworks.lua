@@ -87,7 +87,7 @@ function Earthworks.initSpecialization()
 end
 
 function Earthworks.registerEventListeners(vehicleType)
-    for _, name in ipairs({ "onLoad", "onDraw", "onStartMotor", "onStopMotor", "onRegisterActionEvents" }) do
+    for _, name in ipairs({ "onLoad", "onDraw", "onStartMotor", "onStopMotor", "onRegisterActionEvents", "onUpdate", "onReadUpdateStream", "onWriteUpdateStream" }) do
         SpecializationUtil.registerEventListener(vehicleType, name, Earthworks)
     end
 end
@@ -146,9 +146,23 @@ function Earthworks.setScreenOn(self, on)
     spec.on = on
     if not on then
         spec.loggedIn = false
+        EarthworksAutos.reset(spec)
     end
     setVis(spec.offScreenNode, not on)
     setVis(spec.mainScreenNode, on)
+end
+
+-- AUTO (EarthworksAutos): na de hydrauliek van het spel, en in multiplayer het vlak van de speler naar de server
+function Earthworks:onUpdate(dt)
+    EarthworksAutos.update(self, dt)
+end
+
+function Earthworks:onReadUpdateStream(streamId, timestamp, connection)
+    EarthworksAutos.read(self, streamId, connection)
+end
+
+function Earthworks:onWriteUpdateStream(streamId, connection)
+    EarthworksAutos.write(self, streamId, connection)
 end
 
 function Earthworks:onStartMotor()
@@ -264,10 +278,11 @@ function Earthworks.design(area)
     if type(area) ~= "table" or type(area.getDeformationParams) ~= "function" or type(area.points) ~= "table" then
         return nil
     end
-    local outline = {}
+    local outline, strip = {}, false
     if area.className == "LandscapingAreaPath" then -- een pad: de twee zijlijnen die TerraFarm zelf tekent
         local ok, one, two = pcall(area.buildParallelLines, area)
         if ok and type(one) == "table" and type(two) == "table" then
+            strip = #one == #two -- in 3D per stuk een vlak
             for _, p in ipairs(one) do
                 outline[#outline + 1] = { x = p[1], z = p[3] }
             end
@@ -283,7 +298,7 @@ function Earthworks.design(area)
     if #outline < 3 then
         return nil
     end
-    return { id = "TF:" .. tostring(area.uniqueId), uniqueId = area.uniqueId, name = area.name or area.uniqueId, outline = outline,
+    return { id = "TF:" .. tostring(area.uniqueId), uniqueId = area.uniqueId, name = area.name or area.uniqueId, outline = outline, strip = strip,
         heightAt = function(x, z)
             -- shortcut: TerraFarm kiest bij kruisende paden het stuk dichtst bij de bak; hier dat bij het terrein
             local y = (g_terrainNode ~= nil and g_terrainNode ~= 0) and getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z) or 0
@@ -381,7 +396,7 @@ function Earthworks.measure(self)
     if not ok2 or type(edge) ~= "table" then
         return nil
     end
-    local m = { edge = edge, name = Earthworks.plainName(machine ~= (self.rootVehicle or self) and Earthworks.storeName(machine) or ""), designs = Earthworks.getDesigns(mgr), cut = {} }
+    local m = { edge = edge, machine = machine, node = work.rootNode, name = Earthworks.plainName(machine ~= (self.rootVehicle or self) and Earthworks.storeName(machine) or ""), designs = Earthworks.getDesigns(mgr), cut = {} }
     local selected = type(machine.spec_machine) == "table" and machine.spec_machine.inputAreaId or nil
     local lowest, pinned = nil, nil
     for _, d in ipairs(m.designs) do
@@ -397,6 +412,10 @@ function Earthworks.measure(self)
         end
     end
     m.design = pinned or m.design -- een verwijderd gebied: weer automatisch
+    if Earthworks.bench.on then -- diepte en helling: alleen het eigen vlak telt
+        m.design, m.shown = Earthworks.benchDesign(), nil
+        m.designs = { m.design }
+    end
     if m.design ~= nil then
         m.shown = m.design
         for _, key in ipairs({ "left", "center", "right" }) do
@@ -566,15 +585,54 @@ function Earthworks.pointInfo()
     return dist, b[2] - a[2], dist > 0.01 and (b[2] - a[2]) / dist * 100 or nil
 end
 
--- Hoe ver (x, z) rechts (+) of links (-) van de lijn door A naar B ligt, of nil
-function Earthworks.lineOffset(x, z)
+-- De lijn A-B waarlangs gestuurd wordt: evenwijdig aan A-B, shift m naar rechts (+) of links (-) (de horizontale
+-- offset). Geeft twee punten, of nil als A of B ontbreekt.
+Earthworks.shift = 0
+function Earthworks.linePoints()
     local a, b = Earthworks.points.a, Earthworks.points.b
+    local dist = Earthworks.pointInfo()
+    if dist == nil or dist < 0.01 or Earthworks.shift == 0 then
+        return a, b
+    end
+    local ox, oz = -(b[3] - a[3]) / dist * Earthworks.shift, (b[1] - a[1]) / dist * Earthworks.shift
+    return { a[1] + ox, a[2], a[3] + oz }, { b[1] + ox, b[2], b[3] + oz }
+end
+
+-- Hoe ver (x, z) rechts (+) of links (-) van die lijn ligt, of nil
+function Earthworks.lineOffset(x, z)
+    local a, b = Earthworks.linePoints()
     local dist = Earthworks.pointInfo()
     if dist == nil or dist < 0.5 then
         return nil
     end
     local dx, dz = (b[1] - a[1]) / dist, (b[3] - a[3]) / dist
     return (x - a[1]) * -dz + (z - a[3]) * dx -- rechts van (dx, dz) is (-dz, dx), zoals op het scherm
+end
+
+-- =====================================================================================================================
+-- DIEPTE EN HELLING: werken zonder ontwerp. De speler legt met de bak de richting (dx, dz) en de hoogte (x, y, z) vast;
+-- main en cross zijn de helling vooruit en opzij in procent (+ = omhoog naar voren of naar rechts). Alleen voor het
+-- scherm en alleen in het geheugen.
+-- =====================================================================================================================
+Earthworks.bench = { on = false, main = 0, cross = 0 }
+Earthworks.BENCH_SIZE = 20 -- m: zo ver om het vastgelegde punt tekent het scherm het vlak; rekenen gaat overal
+
+-- Het vlak als ontwerp (zoals getDesigns ze geeft), of nil zolang de richting of de hoogte ontbreekt
+function Earthworks.benchDesign()
+    local b = Earthworks.bench
+    if b.y == nil or b.dx == nil then
+        return nil
+    end
+    local d = { id = "bench", name = "Diepte en helling", outline = {} }
+    for i, c in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
+        local along, side = c[1] * Earthworks.BENCH_SIZE, c[2] * Earthworks.BENCH_SIZE
+        d.outline[i] = { x = b.x + b.dx * along - b.dz * side, z = b.z + b.dz * along + b.dx * side }
+    end
+    function d.heightAt(x, z)
+        local ax, az = x - b.x, z - b.z
+        return b.y + ((ax * b.dx + az * b.dz) * b.main + (az * b.dx - ax * b.dz) * b.cross) / 100
+    end
+    return d
 end
 
 -- Een pad in TerraFarm (PATH_WIDTH breed): begint op (x, y, z), loopt length m in de richting (dx, dz) met slope %
