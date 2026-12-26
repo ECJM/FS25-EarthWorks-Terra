@@ -278,6 +278,7 @@ function Screen:deleteMap()
         end
     end
     Screen.images, Screen.fonts, Screen.samples = {}, {}, {}
+    Screen.tape, Screen.targets = {}, {}
 end
 
 -- =====================================================================================================================
@@ -477,9 +478,10 @@ function Screen.playBeep(kind)
     end
 end
 
--- Elk beeld van het voertuig waar de speler in zit, ook zonder getekend scherm: de kaart bijhouden en piepen
-function Screen.listen(s)
-    if s.m ~= nil then
+-- Elk beeld van het voertuig waar de speler in zit, ook zonder getekend scherm: bij een nieuwe meting (fresh) de kaart
+-- bijhouden, en piepen
+function Screen.listen(s, fresh)
+    if fresh and s.m ~= nil then
         Earthworks.recordPass(s.m.edge, s.terrain)
     end
     local interval, kind = Screen.beepInterval(s)
@@ -665,14 +667,19 @@ end
 -- geprojecteerde hoeken naar het beeld. Elk vlak wordt een paar gedraaide overlays (setOverlayRotation); grote vlakken
 -- worden in tegels geknipt zodat elke tegel op minder dan 0,3 pixel na recht is. Afbeeldingen krijgen per hoek de
 -- exacte texturecoördinaat. Overgenomen van LoadAssist (createCanvas). Geeft nil als het scherm niet in beeld is.
+-- Zit de camera zo dicht op het scherm dat een hoek ernaast of erachter valt, dan komt de homografie uit een kleiner vak
+-- van het scherm dat er wel helemaal voor ligt: die geldt voor het hele vlak. Wat achter de camera ligt valt weg.
 -- =====================================================================================================================
 local CORNERS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
 local TOLERANCE = 0.3 -- pixels
+local Q_MIN = 0.02     -- zo dicht (deel van de grootste diepte) bij het vlak van de camera wordt niets meer getekend
+local SPLIT_MAX = 6    -- zo vaak wordt een vlak gehalveerd dat deels achter de camera ligt
 
 -- flat = { x, y, w, h } in pixels op het beeld (linksonder, y omhoog): een plat vak zonder schermvlak (het menu)
 function Screen.createCanvas(frame, brightness, flat)
     local W, H = g_screenWidth, g_screenHeight
     local cw, ch, x0, y0, x1, y1, x2, y2, x3, y3
+    local part, u0, v0 = 1, nil, nil -- de vier punten hieronder: een vak van part x het scherm met (u0, v0) linksonder
     if flat ~= nil then
         cw, ch = flat.w, flat.h
         x0, y0, x1, y1, x2, y2, x3, y3 = flat.x, flat.y, flat.x + cw, flat.y, flat.x + cw, flat.y + ch, flat.x, flat.y + ch
@@ -687,21 +694,32 @@ function Screen.createCanvas(frame, brightness, flat)
             end
             return sx * W, sy * H
         end
-        x0, y0 = projectPx(-cw * 0.5, -ch * 0.5)
-        x1, y1 = projectPx(cw * 0.5, -ch * 0.5)
-        x2, y2 = projectPx(cw * 0.5, ch * 0.5)
-        x3, y3 = projectPx(-cw * 0.5, ch * 0.5)
-        if x0 == nil or x1 == nil or x2 == nil or x3 == nil then
+        local function corners(k, u, v) -- het vak van k x het scherm met (u, v) linksonder
+            part, u0, v0 = k, u, v
+            x0, y0 = projectPx(u, v)
+            x1, y1 = projectPx(u + k * cw, v)
+            x2, y2 = projectPx(u + k * cw, v + k * ch)
+            x3, y3 = projectPx(u, v + k * ch)
+            return x0 ~= nil and x1 ~= nil and x2 ~= nil and x3 ~= nil
+        end
+        local found = corners(1, -cw * 0.5, -ch * 0.5)
+        for _, k in ipairs({ 0.5, 0.25, 0.125 }) do
+            for _, c in ipairs(CORNERS) do
+                found = found or corners(k, c[1] * cw * 0.5 - (c[1] > 0 and k * cw or 0), c[2] * ch * 0.5 - (c[2] > 0 and k * ch or 0))
+            end
+        end
+        if not found then
             return nil
         end
     end
+    u0, v0 = u0 or -cw * 0.5, v0 or -ch * 0.5
     local minX, maxX = math.min(x0, x1, x2, x3), math.max(x0, x1, x2, x3)
     local minY, maxY = math.min(y0, y1, y2, y3), math.max(y0, y1, y2, y3)
-    if maxX < 0 or minX > W or maxY < 0 or minY > H or math.max(maxX - minX, maxY - minY) < 24 then
+    if part == 1 and (maxX < 0 or minX > W or maxY < 0 or minY > H or math.max(maxX - minX, maxY - minY) < 24) then
         return nil -- buiten beeld, of te klein om iets te lezen
     end
 
-    -- Homografie van het eenheidsvierkant (s, t) naar de vier hoeken (Heckbert); s = (u + cw/2) / cw, t = (v + ch/2) / ch
+    -- Homografie van het eenheidsvierkant (s, t) naar de vier hoeken (Heckbert); s = (u - u0) / (part * cw), t = (v - v0) / (part * ch)
     local sumX, sumY = x0 - x1 + x2 - x3, y0 - y1 + y2 - y3
     local dx1, dx2, dy1, dy2 = x1 - x2, x3 - x2, y1 - y2, y3 - y2
     local den = dx1 * dy2 - dx2 * dy1
@@ -712,11 +730,33 @@ function Screen.createCanvas(frame, brightness, flat)
     local hh = (dx1 * sumY - dy1 * sumX) / den
     local ha, hb, hc = x1 - x0 + hg * x1, x3 - x0 + hh * x3, x0
     local hd, he, hf = y1 - y0 + hg * y1, y3 - y0 + hh * y3, y0
-    local invW, invH = 1 / cw, 1 / ch
+    local invW, invH = 1 / (part * cw), 1 / (part * ch)
     local function toPx(u, v)
-        local s, t = (u + cw * 0.5) * invW, (v + ch * 0.5) * invH
-        local q = hg * s + hh * t + 1
-        return (ha * s + hb * t + hc) / q, (hd * s + he * t + hf) / q
+        local s, t = (u - u0) * invW, (v - v0) * invH
+        local q = hg * s + hh * t + 1 -- de diepte: groter dan 0 is voor de camera
+        return (ha * s + hb * t + hc) / q, (hd * s + he * t + hf) / q, q
+    end
+    -- Van heel dichtbij is alles groot: dan mag een tegel 1 pixel en een strook 2 pixels afwijken, dat scheelt veel vlakken
+    local tolerance, step, overlap = TOLERANCE, 0.75, 0.35
+    if part < 1 then
+        tolerance, step, overlap = 1, 2, 1
+    end
+    local qMin = 0
+    for _, k in ipairs(CORNERS) do
+        local _, _, q = toPx(k[1] * cw * 0.5, k[2] * ch * 0.5)
+        qMin = math.max(qMin, q * Q_MIN)
+    end
+    -- Het vak om (u, v) met de zijden e1 en e2: hidden = helemaal buiten beeld of achter de camera, cut = deels erachter
+    local function visible(u, v, e1u, e1v, e2u, e2v)
+        local left, right, below, above, behind = 0, 0, 0, 0, 0
+        for _, k in ipairs(CORNERS) do
+            local x, y, q = toPx(u + (k[1] * e1u + k[2] * e2u) * 0.5, v + (k[1] * e1v + k[2] * e2v) * 0.5)
+            x, y = x * q, y * q -- zonder de deling klopt de vergelijking ook achter de camera
+            left, right = left + (x < 0 and 1 or 0), right + (x > W * q and 1 or 0)
+            below, above = below + (y < 0 and 1 or 0), above + (y > H * q and 1 or 0)
+            behind = behind + (q < qMin and 1 or 0)
+        end
+        return left == 4 or right == 4 or below == 4 or above == 4 or behind == 4, behind > 0
     end
 
     local rotated = {}
@@ -735,6 +775,10 @@ function Screen.createCanvas(frame, brightness, flat)
     -- setOverlayRotation draait tegen de klok in om het opgegeven punt (hier het midden).
     local function rectPx(ovl, cx, cy, ex, ey, L, T)
         local pw, ph = L / W, T / H
+        local rx, ry = (math.abs(ex) * L + math.abs(ey) * T) * 0.5, (math.abs(ey) * L + math.abs(ex) * T) * 0.5
+        if cx + rx < 0 or cx - rx > W or cy + ry < 0 or cy - ry > H then
+            return -- buiten beeld
+        end
         if hasTex then
             -- hoeken: linksonder, linksboven, rechtsonder, rechtsboven (na het draaien)
             local hx, hy = ex * L * 0.5, ey * L * 0.5
@@ -775,7 +819,7 @@ function Screen.createCanvas(frame, brightness, flat)
         if texSafe ~= nil then
             m = math.ceil(math.abs(sPar) / (2 * texSafe * lenL))
         elseif edge then
-            m = math.ceil(math.abs(sPar) / 0.75)
+            m = math.ceil(math.abs(sPar) / step)
         end
         m = math.clamp(m, 1, 200)
         local T = thick / m + ((m > 1 and opaque) and 0.2 or 0)
@@ -791,10 +835,29 @@ function Screen.createCanvas(frame, brightness, flat)
     -- Een rechthoek op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot. tex = {s0, t0, s1, t1}:
     -- de texture van linksonder tot rechtsboven (in de eigen stand van de rechthoek), of nil voor een effen vlak.
     -- soft = een letter (rond de letter is de afbeelding leeg en er liggen andere letters naast).
-    local function item(ovl, u, v, w, h, rot, tex, soft, opaque)
+    local item
+    function item(ovl, u, v, w, h, rot, tex, soft, opaque, level)
         local c, s = math.cos(rot or 0), math.sin(rot or 0)
         local e1u, e1v = w * c, w * s
         local e2u, e2v = -h * s, h * c
+        local hidden, cut = visible(u, v, e1u, e1v, e2u, e2v)
+        if hidden then
+            return
+        end
+        if cut then -- in vieren, tot elk stuk er helemaal voor of achter ligt; de stukken overlappen een fractie tegen naadjes
+            level = level or 0
+            if level < SPLIT_MAX then
+                local o = (opaque or tex ~= nil) and 0.004 or 0
+                for _, k in ipairs(CORNERS) do
+                    local a, b = k[1] * (0.25 - o * 0.5), k[2] * (0.25 - o * 0.5) -- het midden van dit stuk
+                    local half = 0.25 + o * 0.5
+                    local part4 = tex and { tex[1] + (0.5 + a - half) * (tex[3] - tex[1]), tex[2] + (0.5 + b - half) * (tex[4] - tex[2]),
+                                            tex[1] + (0.5 + a + half) * (tex[3] - tex[1]), tex[2] + (0.5 + b + half) * (tex[4] - tex[2]) }
+                    item(ovl, u + a * e1u + b * e2u, v + a * e1v + b * e2v, w * half * 2, h * half * 2, rot, part4, soft, opaque, level + 1)
+                end
+            end
+            return
+        end
         local n = 1
         local cx, cy = toPx(u, v)
         local ax1, ay1 = toPx(u + e1u * 0.5, v + e1v * 0.5)
@@ -808,14 +871,14 @@ function Screen.createCanvas(frame, brightness, flat)
             local ex, ey = qx - (cx + k[1] * Ax + k[2] * Bx), qy - (cy + k[1] * Ay + k[2] * By)
             err = math.max(err, math.sqrt(ex * ex + ey * ey))
         end
-        if err > TOLERANCE then
-            n = math.min(10, math.ceil(math.sqrt(err / TOLERANCE)))
+        if err > tolerance then
+            n = math.min(10, math.ceil(math.sqrt(err / tolerance)))
         end
         hasTex = tex ~= nil
         -- Buiten het venster van een letter is minstens 2% leeg: boven de rand van het vakje, onder het stukje rand
         -- dat over is plus de lege bovenkant van het vakje eronder
         local texSafe = (soft and hasTex) and 0.02 * n or nil
-        local grow = n > 1 and 0.35 or 0                     -- tegels een fractie laten overlappen tegen naadjes
+        local grow = n > 1 and overlap or 0                  -- tegels een fractie laten overlappen tegen naadjes
         local h1u, h1v, h2u, h2v = e1u * 0.5 / n, e1v * 0.5 / n, e2u * 0.5 / n, e2v * 0.5 / n
         for i = 0, n - 1 do
             for j = 0, n - 1 do
@@ -857,10 +920,10 @@ function Screen.createCanvas(frame, brightness, flat)
         return math.min(x * brightness, 1)
     end
     local pixel = Screen.getPixel()
-    local bx, by = toPx(0, -ch * 0.5)
-    local tx, ty = toPx(0, ch * 0.5)
+    local bx, by = toPx(u0 + part * cw * 0.5, v0)
+    local tx, ty = toPx(u0 + part * cw * 0.5, v0 + part * ch)
     -- pixelHeight = de hoogte van het scherm op het beeld, voor de keuze van de lettergrootte en de dunste lijn
-    local cv = { width = cw, height = ch, pixelHeight = math.sqrt((tx - bx) ^ 2 + (ty - by) ^ 2) }
+    local cv = { width = cw, height = ch, pixelHeight = math.sqrt((tx - bx) ^ 2 + (ty - by) ^ 2) / part }
 
     -- Een rechthoek in kleur { r, g, b, a } op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot.
     -- Zonder ovl een effen vlak; met ovl en tex = { s0, t0, s1, t1 } dat stuk van de afbeelding (een vorm of een letter).
@@ -1154,10 +1217,31 @@ function Screen.drawOutside(s)
     local x = left and H * 0.03 or W - w - H * 0.03
     local y = top and H * 0.88 - h or H * 0.25 -- y telt van onder
     local cv = Screen.createCanvas(nil, S.brightness, { x = x, y = y, w = w, h = h })
-    local g = Screen.createPen(cv)
-    g.rect(0, 0, Screen.REF_W, Screen.REF_H, C.black)
-    Screen.paint(g, s)
+    cv.draw(C.black, 0, 0, w, h, 0)
+    Screen.replay(cv, s)
     cv.finish()
+end
+
+-- Meten en het beeld opbouwen kost veel rekentijd, dus dat gebeurt REDRAW keer per seconde. De tekenopdrachten gaan op
+-- een band (tape); elk beeld van het spel legt die opnieuw op het glas, zodat het scherm vast in de cabine blijft zitten.
+Screen.REDRAW = 15
+Screen.tape = {} -- vehicle, time, state, w, h, count, en de opdrachten zelf: steeds 8 waarden (die van cv.draw)
+
+function Screen.replay(cv, s)
+    local T, draw = Screen.tape, cv.draw
+    if T.count == nil or T.w ~= cv.width or T.h ~= cv.height then -- een nieuwe meting, of van glas naar venster
+        local n = 0
+        cv.draw = function(color, u, v, w, h, rot, ovl, tex)
+            T[n + 1], T[n + 2], T[n + 3], T[n + 4], T[n + 5], T[n + 6], T[n + 7], T[n + 8] = color, u, v, w, h, rot or 0, ovl or false, tex or false
+            n = n + 8
+        end
+        Screen.paint(Screen.createPen(cv), s)
+        cv.draw = draw
+        T.count, T.w, T.h = n, cv.width, cv.height
+    end
+    for i = 1, T.count, 8 do
+        draw(T[i], T[i + 1], T[i + 2], T[i + 3], T[i + 4], T[i + 5], T[i + 6] or nil, T[i + 7] or nil)
+    end
 end
 
 function Screen.draw(vehicle)
@@ -1166,9 +1250,14 @@ function Screen.draw(vehicle)
     if g_gui ~= nil and g_gui:getIsGuiVisible() then
         return
     end
-    local s = Screen.getState(vehicle)
+    local T, now = Screen.tape, getTimeSec()
+    local fresh = T.vehicle ~= vehicle or now - T.time >= 1 / Screen.REDRAW or now < T.time
+    if fresh then
+        T.vehicle, T.time, T.state, T.count = vehicle, now, Screen.getState(vehicle), nil
+    end
+    local s = T.state
     if s.keypad ~= "login" then -- uitgelogd: geen piepjes en geen kaart
-        Screen.listen(s)
+        Screen.listen(s, fresh)
     end
     if not cfg.enabled or project == nil or renderOverlay == nil or setOverlayRotation == nil then
         return
@@ -1189,7 +1278,7 @@ function Screen.draw(vehicle)
         return
     end
     cv.draw(C.black, 0, 0, cv.width, cv.height, 0) -- het hele glas, ook naast het beeld
-    Screen.paint(Screen.createPen(cv), s)
+    Screen.replay(cv, s)
     if cfg.debug then -- de rand van het schermvlak (het glas), om het af te stellen
         local w, h = cv.width, cv.height
         local t = 2 * h / Screen.REF_H
@@ -2040,6 +2129,39 @@ function Screen.drawProfile(g, s, v)
     end
 end
 
+-- Het ontwerp om zijn hoogte vragen is duur, dus de kaart onthoudt die per vakje: targets[id][ix][iz] = hoogte, of false
+-- buiten het ontwerp. Per beeld hooguit MAP_ASK vragen; wat dan nog ontbreekt komt in de beelden erna. Elke rij wordt om
+-- de MAP_TURNS beelden (2 s) opnieuw gevraagd, want een ontwerp kan veranderen.
+Screen.targets, Screen.MAP_ASK, Screen.MAP_TURNS = {}, 500, 30
+
+-- De kleur van vakje (ix, iz) met hoogte y als function(ix, iz, y), of nil als hij nog niet bekend is; grijs buiten het ontwerp
+function Screen.mapColors(design, offset)
+    if design == nil then
+        return function() return C.mapGrey end
+    end
+    local targets = Screen.targets[design.id] or {}
+    Screen.targets[design.id] = targets
+    local cell, left, turn = Earthworks.MAP_CELL, Screen.MAP_ASK, math.floor(getTimeSec() * Screen.REDRAW) % Screen.MAP_TURNS
+    return function(ix, iz, y)
+        local row = targets[ix]
+        if row == nil then
+            row = {}
+            targets[ix] = row
+        end
+        local target = row[iz]
+        if left > 0 and (target == nil or ix % Screen.MAP_TURNS == turn) then
+            left = left - 1
+            target = Earthworks.heightAt(design, (ix + 0.5) * cell, (iz + 0.5) * cell) or false
+            row[iz] = target
+        end
+        if not target then
+            return target == false and C.mapGrey or nil
+        end
+        local d = y - target - offset
+        return Screen.offGrade(d) == 0 and C.mapGreen or d > 0 and C.mapRed or C.mapBlue
+    end
+end
+
 -- Bovenaanzicht: de machine met de giek omhoog, de ontwerpen als lijnen (het actieve groen) en de cirkel
 function Screen.drawPlan(g, s, v)
     g.rect(v.x, v.y, v.w, v.h, C.sand)
@@ -2063,20 +2185,26 @@ function Screen.drawPlan(g, s, v)
         local cell, map = Earthworks.MAP_CELL, Earthworks.getMap()
         local reach = math.sqrt((v.w * 0.5) ^ 2 + math.max(cy - v.y, v.y + v.h - cy) ^ 2) / k -- tot de verste hoek
         local size, rot = cell * k + 0.6, math.atan2(s.dx, s.rx) -- de x-as van de wereld op het scherm
+        local colorOf = Screen.mapColors(s.m ~= nil and s.m.design or nil, s.offset)
         for ix = math.floor((s.mx - reach) / cell), math.floor((s.mx + reach) / cell) do
             local row = map[ix]
             if row ~= nil then
-                for iz = math.floor((s.mz - reach) / cell), math.floor((s.mz + reach) / cell) do
-                    local y = row[iz]
-                    if y ~= nil then
-                        local wx, wz = (ix + 0.5) * cell, (iz + 0.5) * cell
-                        local x, py = P(wx, wz)
+                local first, color = nil, nil -- vakjes naast elkaar met dezelfde kleur worden samen één balk
+                local last = math.floor((s.mz + reach) / cell) + 1
+                for iz = math.floor((s.mz - reach) / cell), last do
+                    local y, new = row[iz], nil
+                    if y ~= nil and iz < last then
+                        local x, py = P((ix + 0.5) * cell, (iz + 0.5) * cell)
                         if x > v.x + size and x < v.x + v.w - size and py > v.y + size and py < v.y + v.h - size then
-                            local target = s.designY(wx, wz)
-                            local off = target ~= nil and Screen.offGrade(y - target) or nil
-                            local color = off == nil and C.mapGrey or off == 0 and C.mapGreen or y > target and C.mapRed or C.mapBlue
-                            g.box(x, py, size, size, color, rot)
+                            new = colorOf(ix, iz, y)
                         end
+                    end
+                    if new ~= color then
+                        if color ~= nil then
+                            local x, py = P((ix + 0.5) * cell, (first + iz) * 0.5 * cell)
+                            g.box(x, py, size, (iz - first) * cell * k + 0.6, color, rot)
+                        end
+                        first, color = iz, new
                     end
                 end
             end

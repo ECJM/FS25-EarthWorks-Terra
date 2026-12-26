@@ -86,7 +86,7 @@ local perspective = 0
 function project(wx, wy, wz)
     local x, y = (wx - screenNode.pos[1]) / SW, (wy - screenNode.pos[2]) / SH
     local q = 1 + perspective * x + perspective * 0.5 * y -- 0 = recht van voren
-    return 0.5 + x / q * (perspective > 0 and 0.6 or 1), 0.5 + y / q * (perspective > 0 and 0.6 or 1), 0.5
+    return 0.5 + x / q * (perspective > 0 and 0.6 or 1), 0.5 + y / q * (perspective > 0 and 0.6 or 1), q > 0.05 and 0.5 or -1 -- -1 = achter de camera
 end
 g_gui = { getIsGuiVisible = function() return false end }
 g_i18n = { useMiles = false }
@@ -228,6 +228,9 @@ local ok, err = xpcall(function()
     dofile(MOD .. "scripts/Earthworks.lua")
     dofile(MOD .. "scripts/EarthworksScreen.lua")
     log("scripts geladen (de zelfcontrole van clip en elbow is doorlopen)")
+    -- het scherm rekent 15 keer per seconde; de controles willen steeds een vers beeld (behalve 8j, met gameDraw)
+    local gameDraw = Earthworks.onDraw
+    Earthworks.onDraw = function(v) EarthworksScreen.tape = {} gameDraw(v) end
     -- de bewaarde keuzes: foute waarden vallen terug op de standaard, een grens wordt hele cm tussen 0 en 50
     local S = EarthworksScreen.settings
     assert(S.yaw == 180 and S.tilt == 10 and S.zooms.view3d == 1 and S.zooms.plan == 2, string.format("3D-camera / zoom verkeerd geladen: %s %s %s %s", S.yaw, S.tilt, S.zooms.view3d, S.zooms.plan))
@@ -352,6 +355,34 @@ local ok, err = xpcall(function()
     log("schuin bekeken: %d overlays (recht van voren %d)", #draws, frontal)
     assert(#draws >= frontal)
     save("draws_persp.txt")
+
+    -- 3b. met de neus op het scherm: een of meer hoeken achter de camera; het beeld blijft staan en dekt het hele glas
+    for _, p in ipairs({ 1.4, 2.4, 4 }) do
+        draws, perspective = {}, p
+        Earthworks.onDraw(vehicle)
+        local seen, open = 0, 0
+        for i = 0, 39 do
+            for j = 0, 24 do
+                local px, py = (i + 0.5) / 40, (j + 0.5) / 25
+                local X, Y = (px - 0.5) / 0.6, (py - 0.5) / 0.6
+                local q = 1 / (1 - p * X - p * 0.5 * Y)
+                if q > 0.15 and math.abs(X * q) < 0.49 and math.abs(Y * q) < 0.49 then
+                    local hit = false
+                    for _, d in ipairs(draws) do
+                        if not d.uv and d.color[4] >= 1 then
+                            local dx, dy = (px - d.x - d.w / 2) * g_screenWidth, (py - d.y - d.h / 2) * g_screenHeight
+                            local c, s = math.cos(d.rot), math.sin(d.rot)
+                            if math.abs(dx * c + dy * s) <= d.w * g_screenWidth / 2 and math.abs(dy * c - dx * s) <= d.h * g_screenHeight / 2 then hit = true break end
+                        end
+                    end
+                    seen, open = seen + 1, open + (hit and 0 or 1)
+                end
+            end
+        end
+        log("dichtbij (%.1f): %d overlays, %d punten op het glas, %d open", p, #draws, seen, open)
+        assert(seen > 100 and open == 0, "het scherm valt van dichtbij (deels) weg")
+        save(string.format("draws_dichtbij_%d.txt", p * 10))
+    end
     perspective = 0
 
     -- 4. CUT: de snijkant boven het doel, en precies op hoogte
@@ -744,6 +775,72 @@ local ok, err = xpcall(function()
     assert(tiles.groen and tiles.rood, "de kaart staat niet in het bovenaanzicht")
     save("draws_kaart.txt")
     log("meetpunt, te diep, piepjes en de kaart (%d vakjes, bewaard en geladen) werken", Earthworks.mapCount)
+
+    -- 8j. rekenen gebeurt 15 keer per seconde, tekenen elk beeld; de piepjes lopen door
+    local getState, states, oldClock = Scr.getState, 0, clock
+    Scr.getState = function(v) states = states + 1 return getState(v) end
+    local function frame()
+        draws = {}
+        gameDraw(vehicle)
+        return draws
+    end
+    Scr.tape = {}
+    local one, two = frame(), frame()
+    assert(states == 1 and #one == #two, string.format("%d metingen, %d en %d overlays in twee beelden", states, #one, #two))
+    for i, d in ipairs(one) do
+        local e = two[i]
+        assert(d.file == e.file and d.x == e.x and d.y == e.y and d.w == e.w and d.h == e.h and d.rot == e.rot and d.color[1] == e.color[1]
+            and (d.uv == nil) == (e.uv == nil), "het herhaalde beeld is anders bij overlay " .. i)
+    end
+    perspective = 0.3 -- de camera beweegt: het beeld schuift meteen mee, zonder nieuwe meting
+    assert(states == 1 and frame()[1].x ~= one[1].x and states == 1, "het scherm blijft niet op het glas liggen")
+    perspective = 0
+    vehicle.spec_enterable.activeCamera.isInside = false -- naar buiten: andere maat, dus opnieuw opgebouwd en binnen de hoek
+    for _, d in ipairs(frame()) do assert(math.abs(d.x + d.w / 2 - 0.84) < 0.15, "het venster van buiten herhaalt het beeld van het glas") end
+    vehicle.spec_enterable.activeCamera.isInside = true
+    states = 0
+    for _ = 1, 60 do clock = clock + 1 / 60 frame() end
+    assert(states >= 12 and states <= 15, "metingen in een seconde: " .. states)
+    Scr.getState, clock = getState, oldClock
+
+    -- 8k. de kaart: vakjes naast elkaar worden samen getekend, met overal de goede kleur; hoogtes worden onthouden
+    Earthworks.clearMap()
+    for ix = -8, 7 do for iz = 6, 21 do Earthworks.setCell(ix, iz, 99.2 + 0.02 * (ix + 0.5) * 0.5 + (iz < 12 and 0 or 0.6)) end end
+    Scr.settings.layout, Scr.settings.slots, Scr.targets = 1, { "plan", "plan", "plan" }, {}
+    local heightAt, asked = Earthworks.heightAt, 0
+    Earthworks.heightAt = function(...) asked = asked + 1 return heightAt(...) end
+    local function tilesNow()
+        draws, asked = {}, 0
+        Earthworks.onDraw(vehicle)
+        local list, m2 = {}, { rood = 0, groen = 0, blauw = 0 }
+        for _, d in ipairs(draws) do
+            if math.abs(d.color[4] - 0.55) < 1e-6 then
+                list[#list + 1] = d
+                local kind = d.color[1] > d.color[2] and "rood" or d.color[2] > d.color[3] and "groen" or "blauw"
+                m2[kind] = m2[kind] + d.w * g_screenWidth * d.h * g_screenHeight
+            end
+        end
+        return #list, m2, asked
+    end
+    Scr.MAP_ASK = 100 -- 256 vakjes: in drie beelden compleet
+    tilesNow() tilesNow()
+    Scr.MAP_ASK = 500
+    local count2, m2, asked1 = tilesNow()
+    local _, _, asked2 = tilesNow()
+    assert(count2 >= 32 and count2 < 256 and math.abs(m2.groen / m2.rood - 0.6) < 0.05, string.format("kaart: %d balken, groen / rood %.2f", count2, m2.groen / m2.rood))
+    assert(asked1 >= asked2 and asked2 < 60, "de kaart onthoudt de hoogtes niet: " .. asked2)
+    vehicle.spec_earthworks.offset = 0.6 -- de offset telt meteen: wat rood was is nu groen, en wat groen was te laag
+    local _, m3 = tilesNow()
+    assert(m3.rood == 0 and m3.blauw > 0 and m3.groen > m3.blauw, "de kaart volgt de offset niet meteen")
+    vehicle.spec_earthworks.offset = 0
+    Earthworks.heightAt = function(d, x, z) local y = heightAt(d, x, z) return y and y + 5 end -- het ontwerp wordt 5 m hoger
+    for _ = 1, Scr.MAP_TURNS + 1 do clock = clock + 1 / Scr.REDRAW tilesNow() end
+    local _, m4 = tilesNow()
+    assert(m4.rood == 0 and m4.groen == 0 and m4.blauw > 0, "een gewijzigd ontwerp komt niet binnen 2 s in de kaart")
+    Earthworks.heightAt, clock, Scr.targets = heightAt, oldClock, {}
+    Earthworks.clearMap()
+    defaults()
+    log("15 metingen per seconde; de kaart: 256 vakjes in %d balken, %d hoogtes gevraagd per beeld", count2, asked2)
 
     -- 8h. het menu: openen, klikken, het muiswiel, sluiten en bewaren
     local function listen(name, ...)
