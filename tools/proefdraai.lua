@@ -547,6 +547,35 @@ local ok, err = xpcall(function()
         local top = nil
         for _, f in ipairs(faces) do if math.abs(f.n[2]) > 0.99 and (top == nil or f.c[2] > top.c[2]) then top = f end end
         assert(top.n[2] > 0.99, machine .. ": het hoogste vlakke vlak wijst niet omhoog")
+        -- rondom de machine: een ruit komt altijd na de wand van de cabine waar hij op zit (anders flikkert hij)
+        local parts, cab, seen = Scr.MODELS[machine].parts, nil, 0
+        for i = #parts, 1, -1 do if parts[i][5] == "glass" then cab = i - 1 end end
+        for yaw = 0, 350, 10 do
+            local hx, hz = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
+            local ex, ey, ez = st.mx - hx * 13, st.ground + 8, st.mz - hz * 13
+            local walls = {}
+            for _, item in ipairs(Scr.paintOrder(st, function(p)
+                local x, y, z = p[1] - ex, p[2] - ey, p[3] - ez
+                local d = x * hx * 0.9 - y * 0.436 + z * hz * 0.9
+                return (z * hx - x * hz) / d, -(x * hx * 0.436 + y * 0.9 + z * hz * 0.436) / d, d
+            end, function(p) return ex - p[1], ey - p[2], ez - p[3] end)) do
+                local f = item.f
+                if f.solid.i == cab then
+                    walls[#walls + 1] = f
+                elseif f.solid.i <= #parts and parts[f.solid.i][5] == "glass" then
+                    for _, w in ipairs(st.faces) do
+                        local off = w.n[1] * (f.c[1] - w.c[1]) + w.n[2] * (f.c[2] - w.c[2]) + w.n[3] * (f.c[3] - w.c[3]) -- de buitenkant van een ruit ligt 3 cm voor de wand
+                        if w.solid.i == cab and w.front and off > 0 and w.n[1] * f.n[1] + w.n[2] * f.n[2] + w.n[3] * f.n[3] > 0.999 then
+                            local drawn = false
+                            for _, q in ipairs(walls) do drawn = drawn or q == w end
+                            assert(drawn, string.format("%s, %d graden: een ruit wordt achter de cabinewand getekend", machine, yaw))
+                            seen = seen + 1
+                        end
+                    end
+                end
+            end
+        end
+        assert(seen > 50, machine .. ": te weinig ruiten gezien: " .. seen)
         log("%s: %d vlakken", machine, #faces)
     end
     -- het draaikantelstuk: zonder draai of kanteling dezelfde bak als in het vlak van de giek; gekanteld en gedraaid
@@ -1194,6 +1223,23 @@ local ok, err = xpcall(function()
     assert(#faces == 5 and faces[1].n[2] > 0, "de put heeft geen vier taluds en een bodem: " .. #faces)
     faces = Mod.faces({ outline = { { x = 0, z = 0 }, { x = 10, z = 0 }, { x = 20, z = 5 }, { x = 20, z = 9 }, { x = 10, z = 4 }, { x = 0, z = 4 } }, strip = true, heightAt = function(x) return x * 0.1 end })
     assert(#faces == 2 and math.abs(faces[2].n[1] / faces[2].n[2] + 0.1) < 1e-6, "een pad: per stuk een vlak met zijn helling")
+    -- de lichtbalk boven: links of rechts van het hart van het pad, gezien vanuit de machinist, ook in een bocht
+    local bend = { { 0, 0, 0 }, { 0, 0, 10 }, { 10, 0, 10 } }
+    local function near(a, b) return a ~= nil and math.abs(a - b) < 1e-6 end
+    assert(near(Earthworks.lineOffset(-0.3, 4, bend), 0.3) and near(Earthworks.lineOffset(-0.3, 4, bend, 0, 1), 0.3)
+        and near(Earthworks.lineOffset(-0.3, 4, bend, 0, -1), -0.3) and near(Earthworks.lineOffset(6, 10.2, bend), 0.2) and Earthworks.lineOffset(0, 0) == nil, "afstand tot het hart van een pad")
+    local pad = Earthworks.design(path({ uniqueId = "9", className = "LandscapingAreaPath", points = { { 0.4, 99, 20 }, { 0.4, 99, 0 } }, width = 2 }))
+    local measure = Earthworks.measure
+    Earthworks.measure = function(self) local m = measure(self) m.shown = pad return m end
+    local st = Scr.getState(vehicle)
+    local want = -(st.m.edge.center[1] - 0.4) * (st.dz > 0 and 1 or -1)
+    assert(near(st.line, want) and near(Mod.ITEMS[9][5](st), want), string.format("lichtbalk boven: %s in plaats van %.2f", tostring(st.line), want))
+    draws = {}
+    listen("draw")
+    save("draws_nieuw_balk.txt")
+    Scr.settings.style = "classic"
+    assert(Scr.getState(vehicle).line == nil, "het gele scherm toont de lijn ongevraagd")
+    Scr.settings.style, Earthworks.measure = "light", measure
     -- een vak op het hele beeld en terug
     Scr.menu.popup = nil
     listen("draw")

@@ -109,7 +109,7 @@ Staat het spel op mijlen, dan toont het scherm voet (FT), anders meter (M).
 
 Naast het gele scherm is er de stijl van de nieuwste Trimble Earthworks. Kiezen: <kbd>Ctrl</kbd> + <kbd>T</kbd>, het schermpje bovenin, **Stijl**: geel (standaard), nieuw licht of nieuw donker. De keuze geldt voor alle kranen en wordt bewaard. Het menu werkt hetzelfde; dit is er anders of extra:
 
-- **Lichtbalken** links (hoogte), boven (naast de lijn A-B) en rechts, met de naam van het ontwerp, de horizontale offset (naast de lijn) en de verticale offset in de balk bovenaan.
+- **Lichtbalken** links (hoogte), boven (hoe ver de bak links of rechts zit van het hart van het pad van TerraFarm, met de afstand erbij; staat **Lijn A-B** aan, dan van die lijn; een vlak of put heeft geen hart, dan blijft hij grijs) en rechts, met de naam van het ontwerp, de horizontale offset (naast de lijn) en de verticale offset in de balk bovenaan.
 - **3D** staat schuin van achteren, met gevulde vlakken en taluds van de ontwerpen, de lijn A-B met pijlen, de punten als spelden, de machinegrens en het focuspunt. Het ronde knopje linksboven zet de camera terug.
 - **Afgraven / ophogen**: een extra aanzicht, ook in het gele scherm.
 - **Vergroten**: het knopje rechtsboven in een vak zet dat vak op het hele beeld; nog een keer en het gaat terug.

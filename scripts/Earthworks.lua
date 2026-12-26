@@ -272,7 +272,7 @@ function Earthworks.edgeOf(self, w)
     return { left = l, center = c, right = r, forward = { localDirectionToWorld(w.rootNode, 0, 0, 1) } }
 end
 
--- Een gebied van TerraFarm als ontwerp: id, uniqueId, name, outline ({ x, z }) en heightAt(x, z) (de hoogte waar
+-- Een gebied van TerraFarm als ontwerp: id, uniqueId, name, outline ({ x, z }), axis en heightAt(x, z) (de hoogte waar
 -- TerraFarm naartoe graaft, of nil buiten het gebied). nil als het gebied (nog) niet klaar is.
 function Earthworks.design(area)
     if type(area) ~= "table" or type(area.getDeformationParams) ~= "function" or type(area.points) ~= "table" then
@@ -299,6 +299,7 @@ function Earthworks.design(area)
         return nil
     end
     return { id = "TF:" .. tostring(area.uniqueId), uniqueId = area.uniqueId, name = area.name or area.uniqueId, outline = outline, strip = strip,
+        axis = area.className == "LandscapingAreaPath" and area.points or nil, -- het hart van een pad, voor de lichtbalk
         heightAt = function(x, z)
             -- shortcut: TerraFarm kiest bij kruisende paden het stuk dichtst bij de bak; hier dat bij het terrein
             local y = (g_terrainNode ~= nil and g_terrainNode ~= 0) and getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z) or 0
@@ -598,15 +599,30 @@ function Earthworks.linePoints()
     return { a[1] + ox, a[2], a[3] + oz }, { b[1] + ox, b[2], b[3] + oz }
 end
 
--- Hoe ver (x, z) rechts (+) of links (-) van die lijn ligt, of nil
-function Earthworks.lineOffset(x, z)
-    local a, b = Earthworks.linePoints()
-    local dist = Earthworks.pointInfo()
-    if dist == nil or dist < 0.5 then
-        return nil
+-- Hoe ver (x, z) rechts (+) of links (-) van een lijn ligt, of nil. axis: de punten { x, y, z } van de lijn (het hart van
+-- een pad of sloot); zonder axis de lijn A-B. De horizontale offset schuift ook deze lijn op. hx, hz: waar de giek heen
+-- wijst; dan is rechts altijd rechts voor de machinist, ook als de lijn naar hem toe loopt.
+function Earthworks.lineOffset(x, z, axis, hx, hz)
+    if axis == nil then
+        axis = (Earthworks.pointInfo() or 0) >= 0.5 and { Earthworks.points.a, Earthworks.points.b } or {}
     end
-    local dx, dz = (b[1] - a[1]) / dist, (b[3] - a[3]) / dist
-    return (x - a[1]) * -dz + (z - a[3]) * dx -- rechts van (dx, dz) is (-dz, dx), zoals op het scherm
+    local best, off = math.huge, nil
+    for i = 1, #axis - 1 do -- het stuk dat het dichtst bij ligt
+        local a, b = axis[i], axis[i + 1]
+        local dx, dz = b[1] - a[1], b[3] - a[3]
+        local len = math.sqrt(dx * dx + dz * dz)
+        if len > 0.01 then
+            dx, dz = dx / len, dz / len
+            local ax, az = x - a[1], z - a[3]
+            local along, side = ax * dx + az * dz, az * dx - ax * dz -- rechts van (dx, dz) is (-dz, dx), zoals op het scherm
+            local past = math.max(-along, along - len, 0)
+            if past * past + side * side < best then
+                best = past * past + side * side
+                off = (side - Earthworks.shift) * ((hx ~= nil and dx * hx + dz * hz < 0) and -1 or 1)
+            end
+        end
+    end
+    return off
 end
 
 -- =====================================================================================================================

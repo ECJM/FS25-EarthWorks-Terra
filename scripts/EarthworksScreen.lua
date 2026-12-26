@@ -1453,7 +1453,7 @@ end
 -- een doorsnede (langs, hoogte in m, vanaf het terrein onder het midden) die over de breedte van zij0 tot zij1 loopt
 -- (+ = rechts). Frames: "track" = het onderstel (vooruit van het voertuig), "house" = de bovenwagen (draait mee naar de
 -- bak), "front" = de voorwagen van een knikmachine (van het knikpunt naar de bak). De arm en de bak worden per beeld uit
--- de snijkant berekend. De delen raken elkaar wel maar overlappen niet, zodat het sorteren klopt.
+-- de snijkant berekend. De delen raken elkaar wel maar overlappen zo min mogelijk, zodat het sorteren klopt (Screen.paintOrder).
 -- =====================================================================================================================
 -- Een schijf (veelhoek met n hoeken, standaard 8) om (a, u) met straal r: een wiel of een pen van opzij
 local function disc(a, u, r, n)
@@ -1516,7 +1516,7 @@ local HOUSE = {
     plate("house", { 0.62, 1.95, 1.5, 1.95, 1.33, 2.95, 0.62, 2.95 }, -1.45, "glass"),                                      -- deurraam
     plate("house", { 0.62, 1.35, 1.42, 1.35, 1.47, 1.85, 0.62, 1.85 }, -1.45, "glass"),                                     -- deurraam onder
     plate("house", { -0.1, 1.95, 0.52, 1.95, 0.52, 2.95, -0.1, 2.95 }, -1.45, "glass"),                                     -- raam links achter
-    plate("house", { -0.1, 1.95, 1.5, 1.95, 1.33, 2.95, -0.1, 2.95 }, -0.45, "glass"),                                      -- raam rechts
+    { "house", { -0.1, 1.95, 1.5, 1.95, 1.33, 2.95, -0.1, 2.95 }, -0.45, -0.42, "glass" },                                   -- raam rechts
     { "house", { 1.57, 1.958, 1.6, 1.963, 1.42, 2.998, 1.39, 2.993 }, -1.38, -0.52, "glass" },                              -- voorruit
     { "house", { -0.23, 2.42, -0.2, 2.42, -0.2, 2.95, -0.23, 2.95 }, -1.38, -0.52, "glass" },                               -- achterruit
     { "house", { -0.28, 3.05, 1.42, 3.05, 1.38, 3.17, -0.24, 3.17 }, -1.5, -0.4, "machine" },                               -- dak
@@ -1711,7 +1711,8 @@ function Screen.rotatorParts(parts, plane, own, pin, link, H, kind)
     end
 end
 
--- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color }.
+-- De vlakken van de kraan in de wereld: { pts = { {x, y, z}, ... }, n = normaal naar buiten, c = midden, color, solid }.
+-- solid is het deel: i (volgnummer), frame (een vast deel van dit frame, anders nil), al zijn hoekpunten en zijn vlakken.
 -- Eén keer per beeld (s), voor alle aanzichten.
 function Screen.machineFaces(s)
     if s.faces ~= nil then
@@ -1849,8 +1850,9 @@ function Screen.machineFaces(s)
         end
     end
     local faces = {}
-    for _, part in ipairs(parts) do
+    for index, part in ipairs(parts) do
         local poly, s0, s1, color = part[2], part[3], part[4], C[part[5]]
+        local solid = { i = index, frame = index <= #M.parts and part[1] or nil, pts = {}, faces = {} }
         -- het assenstelsel van het deel: O + A * langs + U * omhoog + R * opzij (R = rechts)
         local O, A, U, R = { s.mx, s.ground, s.mz }, { s.dx, 0, s.dz }, { 0, 1, 0 }, nil
         if type(part[1]) == "table" then -- een eigen stand (de bak aan een draaikantelstuk)
@@ -1870,7 +1872,8 @@ function Screen.machineFaces(s)
             for _, p in ipairs(pts) do
                 c[1], c[2], c[3] = c[1] + p[1] / #pts, c[2] + p[2] / #pts, c[3] + p[3] / #pts
             end
-            faces[#faces + 1] = { pts = pts, n = { nx, ny, nz }, c = c, color = color }
+            local face = { pts = pts, n = { nx, ny, nz }, c = c, color = color, solid = solid }
+            faces[#faces + 1], solid.faces[#solid.faces + 1] = face, face
         end
         local n, area = #poly / 2, 0
         local cap0, cap1 = {}, {}
@@ -1878,6 +1881,7 @@ function Screen.machineFaces(s)
             local j = i % n + 1
             area = area + poly[2 * i - 1] * poly[2 * j] - poly[2 * j - 1] * poly[2 * i]
             cap0[i], cap1[i] = at(i, s0), at(i, s1)
+            solid.pts[2 * i - 1], solid.pts[2 * i] = cap0[i], cap1[i]
         end
         add(cap0, -R[1], -R[2], -R[3])
         add(cap1, R[1], R[2], R[3])
@@ -1896,17 +1900,90 @@ function Screen.machineFaces(s)
     return faces
 end
 
--- Tekent de kraan in het vak v. project(p) geeft x, y (pixels van het voorbeeldscherm) en de diepte (groter = verder
--- weg), of nil achter de camera; toViewer(p) de richting naar de kijker; light de richting naar het licht (lengte 1).
--- Alleen vlakken naar de kijker toe, van achter naar voor, en hoe meer naar het licht hoe lichter.
-function Screen.drawMachine(g, v, s, project, toViewer, light)
-    if Screen.modern() ~= nil and Screen.isOff("machine") then
-        return
+-- Hoe ver het deel buiten het vlak f blijft (m); negatief = er doorheen
+local function gap(f, solid)
+    local n, c, least = f.n, f.c, math.huge
+    local nx, ny, nz = n[1], n[2], n[3]
+    local d = nx * c[1] + ny * c[2] + nz * c[3]
+    for _, p in ipairs(solid.pts) do
+        least = math.min(least, nx * p[1] + ny * p[2] + nz * p[3] - d)
     end
-    local list = {}
+    return least
+end
+
+-- Het vlak van een van beide delen met het andere deel helemaal aan de buitenkant, en van wie het is. Delen die door
+-- elkaar steken: het vlak waar ze het minst doorheen gaan. known onthoudt de keuze per paar: van twee delen die vast aan
+-- elkaar zitten voor altijd, van de andere zolang hij nog klopt.
+local function divider(a, b, known)
+    if a.i > b.i then
+        a, b = b, a
+    end
+    local key = a.i * 1000 + b.i
+    local old = known[key]
+    if old ~= nil then
+        local owner, other = old.first and a or b, old.first and b or a
+        local f = owner.faces[old.face]
+        if f ~= nil and ((a.frame ~= nil and a.frame == b.frame) or gap(f, other) > old.gap - 0.002) then
+            return f, owner, old.gap
+        end
+    end
+    local best = { gap = -math.huge }
+    for _, first in ipairs({ true, false }) do
+        for i, f in ipairs((first and a or b).faces) do
+            local d = best.gap < 0 and math.min(gap(f, first and b or a), 0) or -math.huge -- 0 = helemaal los: goed genoeg
+            if d > best.gap then
+                best = { gap = d > -0.0001 and 0 or d, first = first, face = i }
+            end
+        end
+    end
+    known[key] = best
+    local owner = best.first and a or b
+    return owner.faces[best.face], owner, best.gap
+end
+
+-- Vallen twee delen op het scherm echt niet over elkaar heen? Dan loopt er langs een rand van een van beide een lijn ertussen.
+local function apart(a, b)
+    local function range(it, nx, ny)
+        local lo, hi = math.huge, -math.huge
+        for _, face in ipairs(it.faces) do
+            local p = face.pts
+            for i = 1, #p, 2 do
+                local d = p[i] * nx + p[i + 1] * ny
+                lo, hi = math.min(lo, d), math.max(hi, d)
+            end
+        end
+        return lo, hi
+    end
+    for _, it in ipairs({ a, b }) do
+        for _, face in ipairs(it.faces) do
+            local p = face.pts
+            for i = 1, #p, 2 do
+                local j = (i + 1) % #p + 1
+                local nx, ny = p[j + 1] - p[i + 1], p[i] - p[j]
+                local lo, hi = range(a, nx, ny)
+                local lo2, hi2 = range(b, nx, ny)
+                if hi <= lo2 + 1e-6 or hi2 <= lo + 1e-6 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- De zichtbare vlakken van de kraan van achter naar voor: { pts = plek op het scherm, f }. project en toViewer: zie
+-- drawMachine. Op afstand sorteren is niet genoeg: het midden van een ruit ligt vaak verder weg dan dat van de wand
+-- eronder. Van twee delen die over elkaar heen vallen beslist daarom het vlak ertussen: het deel aan de kant van de
+-- kijker komt later.
+function Screen.paintOrder(s, project, toViewer)
+    local list, item = {}, nil
     for _, f in ipairs(Screen.machineFaces(s)) do
         local tx, ty, tz = toViewer(f.c)
-        if f.n[1] * tx + f.n[2] * ty + f.n[3] * tz > 1e-6 then
+        f.front = f.n[1] * tx + f.n[2] * ty + f.n[3] * tz > 1e-6
+        if f.front then
+            if item == nil or item.solid ~= f.solid then
+                item = { solid = f.solid, faces = {}, x0 = math.huge, x1 = -math.huge, y0 = math.huge, y1 = -math.huge, p0 = math.huge, p1 = -math.huge, q0 = math.huge, q1 = -math.huge, d0 = math.huge, d1 = -math.huge, depth = 0, behind = {} }
+            end
             local pts, depth = {}, 0
             for i, p in ipairs(f.pts) do
                 local x, y, d = project(p)
@@ -1915,14 +1992,93 @@ function Screen.drawMachine(g, v, s, project, toViewer, light)
                     break
                 end
                 pts[2 * i - 1], pts[2 * i], depth = x, y, depth + d
+                item.x0, item.x1 = math.min(item.x0, x), math.max(item.x1, x)
+                item.y0, item.y1 = math.min(item.y0, y), math.max(item.y1, y)
+                item.p0, item.p1 = math.min(item.p0, x + y), math.max(item.p1, x + y)
+                item.q0, item.q1 = math.min(item.q0, x - y), math.max(item.q1, x - y)
+                item.d0, item.d1 = math.min(item.d0, d), math.max(item.d1, d)
             end
             if pts ~= nil then
-                list[#list + 1] = { pts = pts, depth = depth / #f.pts, f = f }
+                if #item.faces == 0 then
+                    list[#list + 1] = item
+                end
+                item.faces[#item.faces + 1] = { pts = pts, depth = depth / #f.pts, f = f }
+                item.depth = item.depth + depth / #f.pts
             end
         end
     end
-    table.sort(list, function(a, b) return a.depth > b.depth end)
-    for _, item in ipairs(list) do
+    local function farFirst(a, b) return a.depth > b.depth end
+    for _, it in ipairs(list) do
+        it.depth = it.depth / #it.faces
+        table.sort(it.faces, farFirst)
+    end
+    table.sort(list, farFirst)
+    local M = Screen.MODELS[s.machine] or Screen.MODELS.excavator
+    M.known = M.known or {}
+    for i, a in ipairs(list) do -- behind: wat eerst getekend moet zijn
+        for j = i + 1, #list do
+            local b = list[j]
+            if a.x0 < b.x1 and b.x0 < a.x1 and a.y0 < b.y1 and b.y0 < a.y1
+                and a.p0 < b.p1 and b.p0 < a.p1 and a.q0 < b.q1 and b.q0 < a.q1 then
+                local first, depth = a, 0 -- a ligt verder weg
+                if a.d0 < b.d1 then
+                    local f, owner, through = divider(a.solid, b.solid, M.known)
+                    first, depth = (owner == a.solid) == f.front and a or b, through
+                end
+                local later = first == a and b or a
+                later.behind[#later.behind + 1] = { first = first, gap = depth }
+            end
+        end
+    end
+    local out = {}
+    -- Eerst alles wat achter een deel hoort, dan het deel zelf. Een kring (a achter b achter c achter a) komt bijna altijd
+    -- van twee delen die net niet over elkaar vallen, anders van twee die door elkaar steken: die regel vervalt, en
+    -- put geeft false: opnieuw beginnen.
+    local function put(it)
+        if it.done then
+            return true
+        elseif it.busy then
+            local node, weakest, least = it, nil, math.huge
+            repeat
+                local rule = node.via
+                local value = apart(node, rule.first) and -math.huge or rule.gap
+                if value < least then
+                    weakest, least = rule, value
+                end
+                node = rule.first
+            until node == it or least == -math.huge
+            weakest.void = true
+            return false
+        end
+        it.busy = true
+        for _, rule in ipairs(it.behind) do
+            it.via = rule
+            if not rule.void and not put(rule.first) then
+                it.busy = false
+                return false
+            end
+        end
+        it.done = true
+        for _, face in ipairs(it.faces) do
+            out[#out + 1] = face
+        end
+        return true
+    end
+    for _, it in ipairs(list) do
+        while not put(it) do
+        end
+    end
+    return out
+end
+
+-- Tekent de kraan in het vak v. project(p) geeft x, y (pixels van het voorbeeldscherm) en de diepte (groter = verder
+-- weg), of nil achter de camera; toViewer(p) de richting naar de kijker; light de richting naar het licht (lengte 1).
+-- Alleen vlakken naar de kijker toe, van achter naar voor, en hoe meer naar het licht hoe lichter.
+function Screen.drawMachine(g, v, s, project, toViewer, light)
+    if Screen.modern() ~= nil and Screen.isOff("machine") then
+        return
+    end
+    for _, item in ipairs(Screen.paintOrder(s, project, toViewer)) do
         local n, c = item.f.n, item.f.color
         local k = 0.5 + 0.5 * math.max(0, n[1] * light[1] + n[2] * light[2] + n[3] * light[3])
         g.poly(item.pts, { c[1] * k, c[2] * k, c[3] * k, 1 }, v)
@@ -2031,7 +2187,11 @@ function Screen.getState(vehicle)
     if s.m ~= nil then
         s.guide = Screen.guide(s.m.cut, S.point)
         s.overcut = S.overcut and Screen.isOvercut(s.m.cut)
-        s.line = S.line and Earthworks.lineOffset(s.m.edge.center[1], s.m.edge.center[3]) or nil
+        local c, axis = s.m.edge.center, s.m.shown ~= nil and s.m.shown.axis or nil
+        s.line = S.line and Earthworks.lineOffset(c[1], c[3], nil, s.dx, s.dz) or nil
+        if s.line == nil and axis ~= nil and Screen.modern() ~= nil then -- nieuwe stijl: anders het hart van het pad of de sloot
+            s.line = Earthworks.lineOffset(c[1], c[3], axis, s.dx, s.dz)
+        end
     end
     s.rx, s.rz = -s.dz, s.dx -- rechts van de richting (dx, dz)
     s.ground = s.terrain(mx, mz)

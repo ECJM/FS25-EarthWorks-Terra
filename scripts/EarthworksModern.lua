@@ -114,7 +114,7 @@ M.ITEMS = {
     { "north", "north", "Noord", "len", function(s) return s.m ~= nil and -s.m.edge.center[3] or nil end }, -- het noorden is -z
     { "east", "north", "Oost", "len", function(s) return s.m ~= nil and s.m.edge.center[1] or nil end },
     { "offline", "offline", "Naast de lijn", "len", function(s)
-        return s.m ~= nil and Earthworks.lineOffset(s.m.edge.center[1], s.m.edge.center[3]) or nil
+        return s.line or (s.m ~= nil and Earthworks.lineOffset(s.m.edge.center[1], s.m.edge.center[3], nil, s.dx, s.dz)) or nil
     end },
     { "roll", "roll", "Kanteling bak", "\194\176", function(s) -- + = rechts hoger
         if s.m == nil then
@@ -279,12 +279,15 @@ local function lightbar(g, cx, cy, half, width, cell, up, d, off, plus, minus)
     end
 end
 
--- Links en rechts de twee kanten van de snijkant (rood omhoog: te hoog, blauw omlaag: te laag), boven de afstand tot de
--- lijn A-B als daarlangs gestuurd wordt
+-- Links en rechts de twee kanten van de snijkant (rood omhoog: te hoog, blauw omlaag: te laag), boven hoe ver de bak links
+-- of rechts zit van de lijn A-B (als daarlangs gestuurd wordt) of van het hart van het pad of de sloot
 function M.drawLightbar(g, s)
     local V, N, cut = M.VIEWS, theme(), s.m ~= nil and s.m.cut or {}
     local cy = V.y + V.h * 0.5 - 11
     lightbar(g, 267.5, 80.5, 267.5, 22, 20.4, false, s.line, s.line ~= nil and math.max(math.abs(s.line) - Screen.BAR_STEP, 0) or nil, hex("f59b00"), hex("f59b00"))
+    if s.line ~= nil then -- de afstand zelf, aan de kant die grijs blijft
+        g.text(string.format("%.2f", math.abs(s.line) * units(s)), s.line > 0 and 215 or 320, 83.8, 8.7, N.ink, true, s.line > 0 and 1 or 0)
+    end
     lightbar(g, 11, cy, cy - V.y, 21.4, 10.2, true, cut.left, Screen.offGrade(cut.left), C.red, C.blue)
     lightbar(g, 524.5, cy, cy - V.y, 21.4, 10.2, true, cut.right, Screen.offGrade(cut.right), C.red, C.blue)
     for _, x in ipairs({ 0.3, 513.8 }) do
