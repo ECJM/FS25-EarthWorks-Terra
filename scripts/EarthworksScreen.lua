@@ -822,15 +822,17 @@ function Screen.createCanvas(frame, brightness, flat)
         return (ha * s + hb * t + hc) / q, (hd * s + he * t + hf) / q, q
     end
     -- Van heel dichtbij is alles groot: dan mag een tegel 1 pixel en een strook 2 pixels afwijken, dat scheelt veel vlakken
-    local tolerance, step, overlap = TOLERANCE, 0.75, 0.35
+    local fine = math.max(H / 1080, 1) -- op 4K is een pixel half zo groot: even fijn als full HD is genoeg
+    local tolerance, step, overlap = TOLERANCE * fine, 0.75 * fine, 0.35 * fine
     if part < 1 then
-        tolerance, step, overlap = 1, 2, 1
+        tolerance, step, overlap = fine, 2 * fine, fine
     end
     local qMin = 0
     for _, k in ipairs(CORNERS) do
         local _, _, q = toPx(k[1] * cw * 0.5, k[2] * ch * 0.5)
         qMin = math.max(qMin, q * Q_MIN)
     end
+    local allVisible = part == 1 and minX >= 0 and maxX <= W and minY >= 0 and maxY <= H -- het hele glas is in beeld
     -- Het vak om (u, v) met de zijden e1 en e2: hidden = helemaal buiten beeld of achter de camera, cut = deels erachter
     local function visible(u, v, e1u, e1v, e2u, e2v)
         local left, right, below, above, behind = 0, 0, 0, 0, 0
@@ -845,6 +847,7 @@ function Screen.createCanvas(frame, brightness, flat)
     end
 
     local rotated = {}
+    local pixels, count, red, green, blue, alpha = nil, 0, 1, 1, 1, 1 -- zie cv.record
 
     -- Texturecoördinaten van de huidige tegel: punt op het beeld -> (s, t) via de omgekeerde (affiene) afbeelding
     local tCx, tCy, tAx, tAy, tBx, tBy, tDet, tS0, tS1, tT0, tT1 = 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1
@@ -864,19 +867,27 @@ function Screen.createCanvas(frame, brightness, flat)
         if cx + rx < 0 or cx - rx > W or cy + ry < 0 or cy - ry > H then
             return -- buiten beeld
         end
+        local s1, t1, s2, t2, s3, t3, s4, t4 = false, nil, nil, nil, nil, nil, nil, nil
         if hasTex then
             -- hoeken: linksonder, linksboven, rechtsonder, rechtsboven (na het draaien)
             local hx, hy = ex * L * 0.5, ey * L * 0.5
             local vx, vy = -ey * T * 0.5, ex * T * 0.5
-            local s1, t1 = texAt(cx - hx - vx, cy - hy - vy)
-            local s2, t2 = texAt(cx - hx + vx, cy - hy + vy)
-            local s3, t3 = texAt(cx + hx - vx, cy + hy - vy)
-            local s4, t4 = texAt(cx + hx + vx, cy + hy + vy)
+            s1, t1 = texAt(cx - hx - vx, cy - hy - vy)
+            s2, t2 = texAt(cx - hx + vx, cy - hy + vy)
+            s3, t3 = texAt(cx + hx - vx, cy + hy - vy)
+            s4, t4 = texAt(cx + hx + vx, cy + hy + vy)
             setOverlayUVs(ovl, s1, t1, s2, t2, s3, t3, s4, t4)
         end
-        setOverlayRotation(ovl, math.atan2(ey, ex), pw * 0.5, ph * 0.5)
+        local rot, x, y = math.atan2(ey, ex), cx / W - pw * 0.5, cy / H - ph * 0.5
+        setOverlayRotation(ovl, rot, pw * 0.5, ph * 0.5)
         rotated[ovl] = true
-        renderOverlay(ovl, cx / W - pw * 0.5, cy / H - ph * 0.5, pw, ph)
+        renderOverlay(ovl, x, y, pw, ph)
+        if pixels ~= nil then
+            local P, n = pixels, count
+            P[n + 1], P[n + 2], P[n + 3], P[n + 4], P[n + 5], P[n + 6], P[n + 7], P[n + 8], P[n + 9], P[n + 10] = ovl, red, green, blue, alpha, rot, x, y, pw, ph
+            P[n + 11], P[n + 12], P[n + 13], P[n + 14], P[n + 15], P[n + 16], P[n + 17], P[n + 18] = s1, t1 or 0, s2 or 0, t2 or 0, s3 or 0, t3 or 0, s4 or 0, t4 or 0
+            count = n + 18
+        end
     end
 
     -- Een parallellogram met midden C en zijden A en B (pixels), gedraaid langs de langste zijde. Loopt het scheef, dan
@@ -929,7 +940,10 @@ function Screen.createCanvas(frame, brightness, flat)
         local c, s = math.cos(rot or 0), math.sin(rot or 0)
         local e1u, e1v = w * c, w * s
         local e2u, e2v = -h * s, h * c
-        local hidden, cut = visible(u, v, e1u, e1v, e2u, e2v)
+        local hidden, cut = false, false
+        if not allVisible then
+            hidden, cut = visible(u, v, e1u, e1v, e2u, e2v)
+        end
         if hidden then
             return
         end
@@ -1027,7 +1041,7 @@ function Screen.createCanvas(frame, brightness, flat)
     local bx, by = toPx(u0 + part * cw * 0.5, v0)
     local tx, ty = toPx(u0 + part * cw * 0.5, v0 + part * ch)
     -- pixelHeight = de hoogte van het scherm op het beeld, voor de keuze van de lettergrootte en de dunste lijn
-    local cv = { width = cw, height = ch, pixelHeight = math.sqrt((tx - bx) ^ 2 + (ty - by) ^ 2) / part }
+    local cv = { width = cw, height = ch, pixelHeight = math.sqrt((tx - bx) ^ 2 + (ty - by) ^ 2) / part, corners = { x0, y0, x1, y1, x2, y2, x3, y3, part } }
 
     -- Een rechthoek in kleur { r, g, b, a } op het schermvlak: midden (u, v), breedte w, hoogte h, gedraaid over rot.
     -- Zonder ovl een effen vlak; met ovl en tex = { s0, t0, s1, t1 } dat stuk van de afbeelding (een vorm of een letter).
@@ -1038,8 +1052,31 @@ function Screen.createCanvas(frame, brightness, flat)
         if ovl == nil or a <= 0 then
             return
         end
-        setOverlayColor(ovl, light(color[1]), light(color[2]), light(color[3]), a)
+        red, green, blue, alpha = light(color[1]), light(color[2]), light(color[3]), a
+        setOverlayColor(ovl, red, green, blue, a)
         item(ovl, u, v, w, h, rot or 0, tex, tex ~= nil, tex == nil and a >= 1, nil, tex ~= nil and tex.wide)
+    end
+
+    -- Zolang het glas op dezelfde plek op het beeld ligt, hoeft het omrekenen naar pixels maar één keer: record(list) onthoudt
+    -- vanaf nu elke rechthoek (18 waarden) in list, record(nil) stopt en geeft het aantal waarden; play tekent ze opnieuw.
+    function cv.record(list)
+        local n = count
+        pixels, count = list, 0
+        return n
+    end
+    function cv.play(P, n)
+        for i = 1, n, 18 do
+            local o, j = P[i], i - 18 -- de stroken van één vlak hebben dezelfde kleur
+            if i == 1 or P[j] ~= o or P[j + 1] ~= P[i + 1] or P[j + 2] ~= P[i + 2] or P[j + 3] ~= P[i + 3] or P[j + 4] ~= P[i + 4] then
+                setOverlayColor(o, P[i + 1], P[i + 2], P[i + 3], P[i + 4])
+            end
+            if P[i + 10] then
+                setOverlayUVs(o, P[i + 10], P[i + 11], P[i + 12], P[i + 13], P[i + 14], P[i + 15], P[i + 16], P[i + 17])
+            end
+            setOverlayRotation(o, P[i + 5], P[i + 8] * 0.5, P[i + 9] * 0.5)
+            rotated[o] = true
+            renderOverlay(o, P[i + 6], P[i + 7], P[i + 8], P[i + 9])
+        end
     end
 
     -- Draaiing staat per overlay; terugzetten zodat een volgend gebruik weer recht begint
@@ -1094,6 +1131,16 @@ end
 
 -- Het deel van de bolle veelhoek pts = { x1, y1, x2, y2, ... } binnen het vak (x0, y0)-(x1, y1) (Sutherland-Hodgman)
 function Screen.clipPoly(pts, x0, y0, x1, y1)
+    local inside = true -- meestal valt er niets te knippen
+    for i = 1, #pts, 2 do
+        if pts[i] < x0 or pts[i] > x1 or pts[i + 1] < y0 or pts[i + 1] > y1 then
+            inside = false
+            break
+        end
+    end
+    if inside then
+        return pts
+    end
     for _, e in ipairs({ { 1, x0, 1 }, { 1, x1, -1 }, { 0, y0, 1 }, { 0, y1, -1 } }) do
         local off, bound, sign = e[1], e[2], e[3] -- off 1: de x (op 2i - 1), off 0: de y (op 2i); sign: welke kant blijft
         local out, n = {}, #pts / 2
@@ -1272,10 +1319,10 @@ function Screen.createPen(cv)
             if (u[b] - u[a]) * (w[c] - w[a]) - (w[b] - w[a]) * (u[c] - u[a]) < 0 then
                 a, b = b, a -- c links van a-b
             end
-            local len = math.sqrt(best)
+            local len = math.sqrt(math.max(best, 1e-12)) -- drie gelijke punten: delen door nul is in het spel een fout
             local ex, ey = (u[b] - u[a]) / len, (w[b] - w[a]) / len
             local t, h = (u[c] - u[a]) * ex + (w[c] - w[a]) * ey, (w[c] - w[a]) * ex - (u[c] - u[a]) * ey
-            if len > 0 and h * pxu > 0.3 then
+            if h * pxu > 0.3 then
                 local fx, fy, rot = u[a] + ex * t, w[a] + ey * t, math.atan2(ey, ex) -- de voet van de hoogtelijn uit c
                 corner(fx, fy, u[b], w[b], -ey * h, ex * h, h, rot, color, RIGHT)
                 corner(fx, fy, u[a], w[a], -ey * h, ex * h, h, rot, color, LEFT)
@@ -1363,7 +1410,7 @@ end
 -- Van buitenaf: het werkscherm plat in een hoek van het beeld (niet als het menu open is, dat toont het al groot).
 -- shortcut: de afstand tot de rand is geschat om de HUD van het spel (klok, snelheidsmeter) vrij te laten; kies anders
 -- een andere hoek in het menu.
-function Screen.drawOutside(s)
+function Screen.drawOutside()
     local S = Screen.settings
     if S.corner == "off" or Screen.menu ~= nil or Screen.getPixel() == nil then
         return
@@ -1376,29 +1423,86 @@ function Screen.drawOutside(s)
     local y = top and H * 0.88 - h or H * 0.25 -- y telt van onder
     local cv = Screen.createCanvas(nil, S.brightness, { x = x, y = y, w = w, h = h })
     cv.draw(C.black, 0, 0, w, h, 0)
-    Screen.replay(cv, s)
+    Screen.replay(cv, Screen.tape)
     cv.finish()
 end
 
--- Meten en het beeld opbouwen kost veel rekentijd, dus dat gebeurt REDRAW keer per seconde. De tekenopdrachten gaan op
--- een band (tape); elk beeld van het spel legt die opnieuw op het glas, zodat het scherm vast in de cabine blijft zitten.
+-- Meten en het beeld opbouwen kost veel rekentijd, dus dat gebeurt hooguit REDRAW keer per seconde, en in stappen
+-- (Screen.steps): elk beeld van het spel één, anders hapert het spel bij elke opbouw. De tekenopdrachten gaan op een band
+-- (tape); elk beeld van het spel legt die opnieuw op het glas, zodat het scherm vast in de cabine blijft zitten. Tot de
+-- nieuwe band klaar is blijft de oude in beeld.
 Screen.REDRAW = 15
-Screen.tape = {} -- vehicle, time, state, w, h, count, en de opdrachten zelf: steeds 8 waarden (die van cv.draw)
+Screen.STILL = 0.3 -- pixels: zo ver mag een hoek van het glas verschuiven voor alles opnieuw naar pixels omgerekend wordt
+-- vehicle; time en state: de laatste meting; steps, step, new en size: de opbouw daarvan; list, count en shown: de band in
+-- beeld (steeds 8 waarden, die van cv.draw) en zijn meting; w, h
+Screen.tape = {}
 
-function Screen.replay(cv, s)
-    local T, draw = Screen.tape, cv.draw
-    if T.count == nil or T.w ~= cv.width or T.h ~= cv.height then -- een nieuwe meting, of van glas naar venster
-        local n = 0
+-- Een nieuwe meting als het tijd is (wait: na zoveel opbouwtijden). Een opbouw die bezig is gaat voor, tenzij hij stilligt
+-- (het scherm is uit beeld). Geeft true na een nieuwe meting.
+function Screen.refresh(T, vehicle, wait)
+    local now = getTimeSec()
+    if T.vehicle == vehicle and now >= T.time then
+        local age = now - T.time
+        if age < wait / Screen.REDRAW or (T.steps ~= nil and T.step > 1 and age < 0.5) then
+            return false
+        end
+    else
+        T.vehicle, T.count = vehicle, nil
+    end
+    T.time, T.state = now, Screen.getState(vehicle)
+    T.steps, T.step, T.size, T.new = Screen.steps(T.state), 1, 0, T.new or {}
+    return true
+end
+
+-- T: de band, van het glas (Screen.tape) of van het menu
+function Screen.replay(cv, T)
+    local draw = cv.draw
+    if T.count == nil or T.w ~= cv.width or T.h ~= cv.height then -- nog niets om te laten zien (of van glas naar venster): alles nu
+        T.count, T.w, T.h = nil, cv.width, cv.height
+        T.steps, T.step, T.size, T.new = Screen.steps(T.state), 1, 0, T.new or {}
+    end
+    if T.steps ~= nil then
+        local n, new = T.size, T.new
         cv.draw = function(color, u, v, w, h, rot, ovl, tex)
-            T[n + 1], T[n + 2], T[n + 3], T[n + 4], T[n + 5], T[n + 6], T[n + 7], T[n + 8] = color, u, v, w, h, rot or 0, ovl or false, tex or false
+            new[n + 1], new[n + 2], new[n + 3], new[n + 4], new[n + 5], new[n + 6], new[n + 7], new[n + 8] = color, u, v, w, h, rot or 0, ovl or false, tex or false
             n = n + 8
         end
-        Screen.paint(Screen.createPen(cv), s)
-        cv.draw = draw
-        T.count, T.w, T.h = n, cv.width, cv.height
+        local g = Screen.createPen(cv)
+        repeat
+            -- een fout mag niet elk beeld opnieuw opbouwen (en een regel in log.txt) kosten: de rest gaat gewoon door
+            local ok, err = pcall(Screen.paintStep, g, T.state, T.steps[T.step])
+            if not ok and Screen.paintError ~= err then
+                Screen.paintError = err
+                Logging.error("Earthworks: tekenen mislukt: %s", tostring(err))
+            end
+            T.step = T.step + 1
+        until T.count ~= nil or T.step > #T.steps
+        cv.draw, T.size = draw, n
+        if T.step > #T.steps then
+            T.list, T.new, T.count, T.shown, T.steps, T.pixelCount = new, T.list, n, T.state, nil, nil
+        end
     end
+    local still = T.corners ~= nil
+    for i, c in ipairs(cv.corners) do
+        still = still and math.abs(c - T.corners[i]) < Screen.STILL
+    end
+    if not still then
+        T.corners, T.pixelCount = cv.corners, nil
+    end
+    if T.pixelCount ~= nil then
+        cv.play(T.pixels, T.pixelCount)
+        return
+    end
+    if still then
+        T.pixels = T.pixels or {}
+        cv.record(T.pixels)
+    end
+    local L = T.list
     for i = 1, T.count, 8 do
-        draw(T[i], T[i + 1], T[i + 2], T[i + 3], T[i + 4], T[i + 5], T[i + 6] or nil, T[i + 7] or nil)
+        draw(L[i], L[i + 1], L[i + 2], L[i + 3], L[i + 4], L[i + 5], L[i + 6] or nil, L[i + 7] or nil)
+    end
+    if still then
+        T.pixelCount = cv.record(nil)
     end
 end
 
@@ -1408,11 +1512,8 @@ function Screen.draw(vehicle)
     if g_gui ~= nil and g_gui:getIsGuiVisible() then
         return
     end
-    local T, now = Screen.tape, getTimeSec()
-    local fresh = T.vehicle ~= vehicle or now - T.time >= 1 / Screen.REDRAW or now < T.time
-    if fresh then
-        T.vehicle, T.time, T.state, T.count = vehicle, now, Screen.getState(vehicle), nil
-    end
+    local T = Screen.tape
+    local fresh = Screen.refresh(T, vehicle, 1)
     local s = T.state
     if s.keypad ~= "login" then -- uitgelogd: geen piepjes en geen kaart
         Screen.listen(s, fresh)
@@ -1422,7 +1523,7 @@ function Screen.draw(vehicle)
     end
     local camera = vehicle.spec_enterable ~= nil and vehicle.spec_enterable.activeCamera or nil
     if camera ~= nil and camera.isInside == false then
-        Screen.drawOutside(s) -- op het glas zou de laag over de kraan heen liggen; daarom een venster in een hoek
+        Screen.drawOutside() -- op het glas zou de laag over de kraan heen liggen; daarom een venster in een hoek
         return
     end
     if not cfg.frameDone then
@@ -1436,7 +1537,7 @@ function Screen.draw(vehicle)
         return
     end
     cv.draw(C.black, 0, 0, cv.width, cv.height, 0) -- het hele glas, ook naast het beeld
-    Screen.replay(cv, s)
+    Screen.replay(cv, Screen.tape)
     if cfg.debug then -- de rand van het schermvlak (het glas), om het af te stellen
         local w, h = cv.width, cv.height
         local t = 2 * h / Screen.REF_H
@@ -1942,27 +2043,40 @@ local function divider(a, b, known)
 end
 
 -- Vallen twee delen op het scherm echt niet over elkaar heen? Dan loopt er langs een rand van een van beide een lijn ertussen.
-local function apart(a, b)
-    local function range(it, nx, ny)
-        local lo, hi = math.huge, -math.huge
-        for _, face in ipairs(it.faces) do
-            local p = face.pts
-            for i = 1, #p, 2 do
-                local d = p[i] * nx + p[i + 1] * ny
-                lo, hi = math.min(lo, d), math.max(hi, d)
+local function apart(a, b, project)
+    for _, it in ipairs({ a, b }) do
+        if it.dots == nil then -- de hoekpunten op het scherm, elk één keer
+            it.dots = {}
+            for _, p in ipairs(it.solid.pts) do
+                local x, y = project(p)
+                if x ~= nil then
+                    it.dots[#it.dots + 1], it.dots[#it.dots + 2] = x, y
+                end
             end
         end
-        return lo, hi
     end
+    local A, B = a.dots, b.dots
     for _, it in ipairs({ a, b }) do
         for _, face in ipairs(it.faces) do
             local p = face.pts
             for i = 1, #p, 2 do
                 local j = (i + 1) % #p + 1
                 local nx, ny = p[j + 1] - p[i + 1], p[i] - p[j]
-                local lo, hi = range(a, nx, ny)
-                local lo2, hi2 = range(b, nx, ny)
-                if hi <= lo2 + 1e-6 or hi2 <= lo + 1e-6 then
+                local lo, hi = math.huge, -math.huge
+                for k = 1, #A, 2 do
+                    local d = A[k] * nx + A[k + 1] * ny
+                    if d < lo then lo = d end
+                    if d > hi then hi = d end
+                end
+                local below, above = true, true -- ligt b er helemaal onder of boven?
+                for k = 1, #B, 2 do
+                    local d = B[k] * nx + B[k + 1] * ny
+                    below, above = below and d <= lo + 1e-6, above and d >= hi - 1e-6
+                    if not below and not above then
+                        break
+                    end
+                end
+                if below or above then
                     return true
                 end
             end
@@ -1975,7 +2089,8 @@ end
 -- drawMachine. Op afstand sorteren is niet genoeg: het midden van een ruit ligt vaak verder weg dan dat van de wand
 -- eronder. Van twee delen die over elkaar heen vallen beslist daarom het vlak ertussen: het deel aan de kant van de
 -- kijker komt later.
-function Screen.paintOrder(s, project, toViewer)
+-- tiny: delen die op het scherm kleiner zijn vallen weg
+function Screen.paintOrder(s, project, toViewer, tiny)
     local list, item = {}, nil
     for _, f in ipairs(Screen.machineFaces(s)) do
         local tx, ty, tz = toViewer(f.c)
@@ -2008,6 +2123,12 @@ function Screen.paintOrder(s, project, toViewer)
         end
     end
     local function farFirst(a, b) return a.depth > b.depth end
+    for i = tiny ~= nil and #list or 0, 1, -1 do -- te klein om te zien (een bout in het bovenaanzicht): niet sorteren en niet tekenen
+        local it = list[i]
+        if it.x1 - it.x0 < tiny and it.y1 - it.y0 < tiny then
+            table.remove(list, i)
+        end
+    end
     for _, it in ipairs(list) do
         it.depth = it.depth / #it.faces
         table.sort(it.faces, farFirst)
@@ -2041,7 +2162,10 @@ function Screen.paintOrder(s, project, toViewer)
             local node, weakest, least = it, nil, math.huge
             repeat
                 local rule = node.via
-                local value = apart(node, rule.first) and -math.huge or rule.gap
+                if rule.apart == nil then -- per beeld één keer per paar: dit is het duurste rekenwerk
+                    rule.apart = apart(node, rule.first, project)
+                end
+                local value = rule.apart and -math.huge or rule.gap
                 if value < least then
                     weakest, least = rule, value
                 end
@@ -2078,7 +2202,7 @@ function Screen.drawMachine(g, v, s, project, toViewer, light)
     if Screen.modern() ~= nil and Screen.isOff("machine") then
         return
     end
-    for _, item in ipairs(Screen.paintOrder(s, project, toViewer)) do
+    for _, item in ipairs(Screen.paintOrder(s, project, toViewer, 0.4)) do
         local n, c = item.f.n, item.f.color
         local k = 0.5 + 0.5 * math.max(0, n[1] * light[1] + n[2] * light[2] + n[3] * light[3])
         g.poly(item.pts, { c[1] * k, c[2] * k, c[3] * k, 1 }, v)
@@ -2092,27 +2216,42 @@ local function lightFrom(s, back, left, up)
     return { x / l, y / l, z / l }
 end
 
--- Het werkscherm in pixels van het voorbeeldscherm: op het glas en in het menu precies hetzelfde
-function Screen.paint(g, s)
-    local M = Screen.modern()
-    Screen.setPalette(M ~= nil and (s.keypad and M.menuColors() or M.COLORS) or nil)
+-- Het werkscherm in pixels van het voorbeeldscherm, in stappen: { functie(g, s, vak), vak }. Op het glas en in het menu
+-- precies hetzelfde.
+function Screen.steps(s)
     if s.keypad then
-        Screen.drawLogin(g, s)
-        return
+        return { { Screen.drawLogin } }
     end
+    local M = Screen.modern()
     local frame = M or Screen
-    frame.drawFrame(g, s)
-    frame.drawLightbar(g, s)
+    local steps = { { function(g)
+        frame.drawFrame(g, s)
+        frame.drawLightbar(g, s)
+        Screen.machineFaces(s) -- voor de aanzichten hierna
+    end } }
     for _, v in ipairs(Screen.panels()) do
         local name = Screen.VIEW_INFO[Screen.settings.slots[v.slot]][1]
-        local draw = M ~= nil and M[name] or Screen[name]
-        draw(g, s, v)
+        steps[#steps + 1] = { M ~= nil and M[name] or Screen[name], v }
     end
-    frame.drawValues(g, s)
+    steps[#steps + 1] = { function(g)
+        frame.drawValues(g, s)
+        Screen.drawWarning(g, s)
+    end }
+    return steps
+end
+
+function Screen.paintStep(g, s, step)
+    local M = Screen.modern()
+    Screen.setPalette(M ~= nil and (s.keypad and M.menuColors() or M.COLORS) or nil)
+    step[1](g, s, step[2])
+end
+
+function Screen.drawWarning(g, s)
     if s.overcut and (getTimeSec() * 4) % 2 < 1.3 then -- te diep: een knipperende rode rand om de vakken
         local x, y, w, h = 38, 80, 477, 227
-        if M ~= nil then
-            x, y, w, h = M.VIEWS.x, M.VIEWS.y, M.VIEWS.w, M.VIEWS.h
+        if Screen.modern() ~= nil then
+            local V = Screen.modern().VIEWS
+            x, y, w, h = V.x, V.y, V.w, V.h
         end
         for _, r in ipairs({ { x - 3, y - 3, w + 6, 3 }, { x - 3, y + h, w + 6, 3 }, { x - 3, y - 3, 3, h + 6 }, { x + w, y - 3, 3, h + 6 } }) do
             g.rect(r[1], r[2], r[3], r[4], C.red)
@@ -3050,8 +3189,10 @@ function Screen.drawMenu()
     local cv = Screen.createCanvas(nil, Screen.settings.brightness, { x = m.x, y = m.y, w = Screen.REF_W * k, h = Screen.REF_H * k })
     local g = Screen.createPen(cv)
     g.rect(0, 0, Screen.REF_W, Screen.REF_H, C.black)
-    local s = Screen.getState(veh)
-    Screen.paint(g, s)
+    m.tape = m.tape or {}
+    Screen.refresh(m.tape, veh, Screen.tape.time == getTimeSec() and 2 or 1) -- liever niet in hetzelfde beeld als het glas
+    Screen.replay(cv, m.tape)
+    local s = m.tape.shown -- wat er in beeld staat is ook wat er te klikken valt
     m.state, m.hits = s, {}
     for _, r in ipairs(s.keypad == nil and Screen.panels() or {}) do -- elk vak: het muiswiel zoomt, in 3D draait slepen
         m.hits[#m.hits + 1] = { x = r.x, y = r.y, w = r.w, h = r.h, id = menuId("orbit", r.slot) }
@@ -3161,12 +3302,15 @@ function Screen.drawMenuControls(g, m, s)
                 current = c
             end
         end
-        local top = math.min(80, Screen.REF_H - #choices * 16 - 2) -- onder de naam, of zo ver omhoog als nodig
-        window(36, top - 2, 220, #choices * 16 + 4)
+        local cols = #choices > 66 and 4 or math.ceil(#choices / 22) -- meer dan 22: naast elkaar (TerraFarm heeft er hooguit 64)
+        local rows, w = math.ceil(#choices / cols), ({ 216, 216, 178, 134 })[cols]
+        local left = math.min(38, Screen.REF_W - cols * w - 4)
+        local top = math.min(80, Screen.REF_H - rows * 16 - 2) -- onder de naam, of zo ver omhoog als nodig
+        window(left - 2, top - 2, cols * w + 4, rows * 16 + 4)
         for i, c in ipairs(choices) do
-            local y = top + (i - 1) * 16
-            button(38, y, 216, 16, menuId("pick", c.id), c == current and C.strip or C.button)
-            g.text(c.name, 44, y + 11, 6, c == current and C.yellow or C.white, c == current, 0, 204)
+            local x, y = left + math.floor((i - 1) / rows) * w, top + (i - 1) % rows * 16
+            button(x, y, w, 16, menuId("pick", c.id), c == current and C.strip or C.button)
+            g.text(c.name, x + 6, y + 11, 6, c == current and C.yellow or C.white, c == current, 0, w - 12)
         end
     elseif m.popup == "tol" then
         local x, y = at.tol[1], at.tol[2]

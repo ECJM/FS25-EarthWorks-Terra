@@ -17,6 +17,7 @@ g_screenWidth, g_screenHeight = 1142, 730
 g_time = 1000
 Logging = {
     warning = function(fmt, ...) log("WARNING " .. string.format(fmt, ...)) end,
+    error = function(fmt, ...) error(string.format(fmt, ...), 0) end, -- een fout bij het tekenen stopt de proefdraai
     info = function(fmt, ...) log("INFO " .. string.format(fmt, ...)) end,
     xmlWarning = function(_, fmt, ...) log("XMLWARNING " .. string.format(fmt, ...)) end,
 }
@@ -203,6 +204,16 @@ end
 -- de winkel kent de bak onder de naam die tf.scan() geeft
 g_storeManager = { getItemByXMLFilename = function(_, file) return file == "bucket.xml" and { name = tf.scan().bucket.name } or nil end }
 
+-- In het spel is delen door nul een fout, hier niet. Daarom staat er in de scripts van de mod voor elke deler een controle:
+-- a / b wordt a / NZ ^ b (^ gaat voor /, en NZ ^ b geeft b).
+NZ = setmetatable({}, { __pow = function(_, b) if b == 0 then error("delen door nul", 2) end return b end })
+local function loadScript(name)
+    local f = assert(io.open(MOD .. "scripts/" .. name, "rb"))
+    local code = string.gsub(f:read("*a"), " / ", " / NZ ^ ")
+    f:close()
+    assert(loadstring(code, "@" .. name))()
+end
+
 -- het voertuig -------------------------------------------------------------------------------------------------------
 local XML = { ["vehicle.earthworks#mainScreenNode"] = screenNode, ["vehicle.earthworks#offScreenNode"] = { pos = { 0, 0, 0 } } }
 local motor = false
@@ -226,14 +237,16 @@ local function save(name)
 end
 
 local ok, err = xpcall(function()
-    dofile(MOD .. "scripts/Earthworks.lua")
-    dofile(MOD .. "scripts/EarthworksScreen.lua")
-    dofile(MOD .. "scripts/EarthworksModern.lua")
-    dofile(MOD .. "scripts/EarthworksAutos.lua")
+    loadScript("Earthworks.lua")
+    loadScript("EarthworksScreen.lua")
+    loadScript("EarthworksModern.lua")
+    loadScript("EarthworksAutos.lua")
     log("scripts geladen (de zelfcontrole van clip en elbow is doorlopen)")
     -- het scherm rekent 15 keer per seconde; de controles willen steeds een vers beeld (behalve 8j, met gameDraw)
     local gameDraw = Earthworks.onDraw
     Earthworks.onDraw = function(v) EarthworksScreen.tape = {} gameDraw(v) end
+    local drawMenu = EarthworksScreen.drawMenu
+    EarthworksScreen.drawMenu = function() EarthworksScreen.menu.tape = nil drawMenu() end
     -- de bewaarde keuzes: foute waarden vallen terug op de standaard, een grens wordt hele cm tussen 0 en 50
     local S = EarthworksScreen.settings
     assert(S.yaw == 180 and S.tilt == 10 and S.zooms.view3d == 1 and S.zooms.plan == 2, string.format("3D-camera / zoom verkeerd geladen: %s %s %s %s", S.yaw, S.tilt, S.zooms.view3d, S.zooms.plan))
@@ -809,6 +822,9 @@ local ok, err = xpcall(function()
     save("draws_kaart.txt")
     log("meetpunt, te diep, piepjes en de kaart (%d vakjes, bewaard en geladen) werken", Earthworks.mapCount)
 
+    -- een vlak waarvan alle punten op elkaar vallen (de grond in het dwarsprofiel, net op de rand van het vak)
+    Scr.createPen(Scr.createCanvas(nil, 1, { x = 0, y = 0, w = 571, h = 365 })).fill({ 5, 5, 5, 5, 5, 5 }, { 1, 1, 1, 1 })
+
     -- 8j. rekenen gebeurt 15 keer per seconde, tekenen elk beeld; de piepjes lopen door
     local getState, states, oldClock = Scr.getState, 0, clock
     Scr.getState = function(v) states = states + 1 return getState(v) end
@@ -825,6 +841,15 @@ local ok, err = xpcall(function()
         assert(d.file == e.file and d.x == e.x and d.y == e.y and d.w == e.w and d.h == e.h and d.rot == e.rot and d.color[1] == e.color[1]
             and (d.uv == nil) == (e.uv == nil), "het herhaalde beeld is anders bij overlay " .. i)
     end
+    -- het tweede beeld onthoudt de pixels, het derde tekent die: precies hetzelfde, tot en met de kleur en de afbeelding
+    local realToPlay, three = Scr.tape.pixelCount, frame()
+    assert(realToPlay ~= nil and #three == #one, string.format("het onthouden beeld heeft %d overlays, geen %d", #three, #one))
+    for i, d in ipairs(one) do
+        local e = three[i]
+        assert(d.file == e.file and d.x == e.x and d.y == e.y and d.w == e.w and d.h == e.h and d.rot == e.rot, "het onthouden beeld ligt anders bij overlay " .. i)
+        for k = 1, 4 do assert(d.color[k] == e.color[k], "het onthouden beeld heeft een andere kleur bij overlay " .. i) end
+        for k, c in ipairs(d.file:find("pixel") and {} or d.uv or {}) do assert(e.uv[k] == c, "het onthouden beeld heeft een andere letter bij overlay " .. i) end
+    end
     perspective = 0.3 -- de camera beweegt: het beeld schuift meteen mee, zonder nieuwe meting
     assert(states == 1 and frame()[1].x ~= one[1].x and states == 1, "het scherm blijft niet op het glas liggen")
     perspective = 0
@@ -834,6 +859,29 @@ local ok, err = xpcall(function()
     states = 0
     for _ = 1, 60 do clock = clock + 1 / 60 frame() end
     assert(states >= 12 and states <= 15, "metingen in een seconde: " .. states)
+    -- het menu ook, en een fout bij het tekenen kost niet elk beeld een nieuwe opbouw
+    Scr.menu, states = { vehicle = vehicle, hits = {} }, 0
+    for _ = 1, 60 do clock = clock + 1 / 60 draws = {} drawMenu() end
+    assert(states >= 12 and states <= 16 and #draws > 300, string.format("menu: %d metingen in een seconde, %d overlays", states, #draws))
+    Scr.menu = nil
+    local paintStep, logError, errors, most, late = Scr.paintStep, Logging.error, 0, 0, 0
+    -- de opbouw gaat in stappen: hooguit één per beeld, en wat er staat is nooit lang geleden gemeten
+    local steps, seen = 0, {}
+    Scr.paintStep = function(...) steps = steps + 1 paintStep(...) end
+    Scr.tape = {}
+    frame()
+    for _ = 1, 60 do
+        clock, steps = clock + 1 / 60, 0
+        assert(#frame() > 300, "een half beeld op het glas")
+        seen[Scr.tape.state] = seen[Scr.tape.state] or clock
+        most, late = math.max(most, steps), math.max(late, clock - (seen[Scr.tape.shown] or clock))
+    end
+    assert(most == 1 and late < 0.2, string.format("%d stappen in een beeld, %.2f s achter", most, late))
+    Scr.paintStep = function(...) paintStep(...) error("proef") end
+    Logging.error = function() errors = errors + 1 end
+    for _ = 1, 60 do clock = clock + 1 / 60 frame() end
+    assert(errors == 1 and #frame() > 300, string.format("na een fout: %d regels in de log", errors))
+    Scr.paintStep, Logging.error, Scr.paintError, Scr.tape = paintStep, logError, nil, {}
     Scr.getState, clock = getState, oldClock
 
     -- 8k. de kaart: vakjes naast elkaar worden samen getekend, met overal de goede kleur; hoogtes worden onthouden
